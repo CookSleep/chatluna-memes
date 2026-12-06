@@ -181,11 +181,12 @@ function requestOnce(
   })
 }
 
-async function fetchImage(source: string, maxBytes: number): Promise<Buffer> {
+async function fetchImage(initialUrl: URL, maxBytes: number): Promise<Buffer> {
   const signal = AbortSignal.timeout(IMAGE_DOWNLOAD_TIMEOUT)
-  let url = new URL(source)
+  let url = initialUrl
 
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    // 防 SSRF：首跳与每一跳重定向均只允许 http(s)，拒绝凭据和指向内网的地址。
     if (!['http:', 'https:'].includes(url.protocol)) {
       throw nonRetryable(`Protocol ${url.protocol} is not allowed`)
     }
@@ -233,7 +234,6 @@ export async function downloadImage(_ctx: Context, url: string, maxBytes = MAX_I
     return buffer
   }
 
-  // 防 SSRF：只允许 http(s)，并拒绝凭据和直接指向内网的地址。
   let parsedUrl: URL
   try {
     parsedUrl = new URL(url)
@@ -241,20 +241,10 @@ export async function downloadImage(_ctx: Context, url: string, maxBytes = MAX_I
     throw new Error('Invalid URL format')
   }
 
-  if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
-    throw new Error(`Protocol ${parsedUrl.protocol} is not allowed`)
-  }
-  if (parsedUrl.username || parsedUrl.password) {
-    throw new Error('URL credentials are not allowed')
-  }
-  if (isPrivateIP(parsedUrl.hostname)) {
-    throw new Error('Access to private IP addresses is not allowed')
-  }
-
   let lastError: Error | null = null
   for (let i = 0; i < IMAGE_DOWNLOAD_MAX_RETRIES; i++) {
     try {
-      return await fetchImage(url, maxBytes)
+      return await fetchImage(parsedUrl, maxBytes)
     } catch (err) {
       lastError = err as Error
       // 4xx、SSRF 拦截、超大小限制与重定向超限都是确定性失败，重试无意义。

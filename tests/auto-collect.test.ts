@@ -10,6 +10,7 @@ vi.mock('koishi', async () => {
 vi.mock('../src/download', () => ({ downloadImage: mocks.downloadImage }))
 
 import { applyAutoCollect, getCollectableImages, getMessageStickerImages } from '../src/auto-collect'
+import { DUPLICATE_IMAGE_ERROR_CODE } from '../src/service'
 
 // 合法 PNG 头部 + 填充数据，超过默认 4 KB 最小体积。
 const PNG_BUFFER = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(5000, 1)])
@@ -182,5 +183,29 @@ describe('applyAutoCollect', () => {
     mocks.downloadImage.mockResolvedValueOnce(day2Buf2)
     await listener({ isDirect: false, platform: 'onebot', guildId: '10001', elements: [{ type: 'img', attrs: { src: 'https://a/d2-2.png', sub_type: 1 } }] })
     expect(addStagedImageBuffer).toHaveBeenCalledTimes(2)
+  })
+
+  it('service 抛出带 DUPLICATE_IMAGE 错误码的中文错误时静默跳过并回滚每日限额', async () => {
+    const { listener, addStagedImageBuffer, logger } = setupCollector({
+      groupAutoCollectLimit: 1,
+    })
+
+    const duplicateError = Object.assign(new Error('图片已存在：待审区/dup.png'), { code: DUPLICATE_IMAGE_ERROR_CODE })
+    addStagedImageBuffer.mockRejectedValueOnce(duplicateError)
+
+    await listener({ isDirect: false, platform: 'onebot', guildId: '10001', elements: [{ type: 'img', attrs: { src: 'https://a/dup.png', sub_type: 1 } }] })
+    expect(logger.warn).not.toHaveBeenCalled()
+
+    // 同一张重复图再次出现应直接跳过，不重复写库。
+    await listener({ isDirect: false, platform: 'onebot', guildId: '10001', elements: [{ type: 'img', attrs: { src: 'https://a/dup.png', sub_type: 1 } }] })
+    expect(addStagedImageBuffer).toHaveBeenCalledTimes(1)
+
+    // 每日限额已回滚，随后出现的新图片仍可正常入队待审区。
+    const freshBuffer = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(5000, 9)])
+    mocks.downloadImage.mockResolvedValueOnce(freshBuffer)
+    await listener({ isDirect: false, platform: 'onebot', guildId: '10001', elements: [{ type: 'img', attrs: { src: 'https://a/fresh.png', sub_type: 1 } }] })
+    expect(addStagedImageBuffer).toHaveBeenCalledTimes(2)
+    expect(addStagedImageBuffer).toHaveBeenLastCalledWith(freshBuffer, expect.stringMatching(/^auto-\d+\.png$/), 'auto:10001', '群聊自动收集表情包')
+    expect(logger.warn).not.toHaveBeenCalled()
   })
 })

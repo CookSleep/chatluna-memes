@@ -28,6 +28,53 @@ export function getImageMimeFromBytes(buffer: Buffer, defaultMime = 'image/png')
   return detectImageFormat(buffer)?.mime ?? defaultMime
 }
 
+export const IMAGE_EXTENSIONS = new Set([
+  '.jpg',
+  '.jpeg',
+  '.png',
+  '.gif',
+  '.bmp',
+  '.webp',
+  '.svg',
+  '.tif',
+  '.tiff',
+  '.psd',
+])
+
+export function isImageFile(filename: string): boolean {
+  return IMAGE_EXTENSIONS.has(path.extname(filename).toLowerCase())
+}
+
+export function ensureSafeImageFilename(filename: string): string {
+  const normalized = path.basename(filename || '')
+  if (!filename || normalized !== filename || filename.includes('/') || filename.includes('\\') || !isImageFile(normalized)) {
+    throw new Error('Invalid image filename')
+  }
+  return normalized
+}
+
+export function isAvifBuffer(buffer: Buffer): boolean {
+  if (buffer.length < 12 || buffer.toString('ascii', 4, 8) !== 'ftyp') return false
+  const brand = buffer.toString('ascii', 8, 12)
+  return brand === 'avif' || brand === 'avis'
+}
+
+export function isAllowedImageBuffer(buffer: Buffer, ext: string): boolean {
+  if (ext === '.svg') {
+    const head = buffer.subarray(0, 2048).toString('utf8').replace(/^\uFEFF/, '').trimStart()
+    return /^(?:<\?xml[\s\S]*?\?>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!DOCTYPE\s+svg[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(head)
+  }
+  if (ext === '.tif' || ext === '.tiff') {
+    if (buffer.length < 4) return false
+    const magic4 = buffer.toString('ascii', 0, 4)
+    return magic4 === 'II*\0' || magic4 === 'MM\0*'
+  }
+  if (ext === '.psd') {
+    return buffer.length >= 4 && buffer.toString('ascii', 0, 4) === '8BPS'
+  }
+  return !!getExtFromMagicBytes(buffer)
+}
+
 export function mimeFromFilename(filename: string): string {
   const ext = path.extname(filename).toLowerCase()
   switch (ext) {

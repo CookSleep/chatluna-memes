@@ -6,7 +6,7 @@ import {
 } from './constants'
 import { downloadImage } from './download'
 import { getExtFromMagicBytes } from './image-format'
-import { hashImageBuffer, isDuplicateImageError } from './service'
+import { hashImageBuffer, isDuplicateImageError } from './image-fingerprint'
 import { getDailyKey } from './utils'
 
 interface AutoCollectFrequencyRecord {

@@ -13,6 +13,7 @@ import { getLocalBaseUrl, toAbsoluteBaseUrl } from './urls'
 import formidable from 'formidable'
 import { adminHttpGuard } from './admin-auth'
 import { MAX_IMAGE_BYTES, MAX_UPLOAD_FILES, MAX_UPLOAD_TOTAL_BYTES } from './constants'
+import { getStorageRoot } from './storage'
 
 async function applyDynamicForward(
   ctx: Context,
@@ -144,7 +145,7 @@ export function applyServer(ctx: Context, config: Settings, service: ChatLunaMem
       koa.body = { error: 'multipart/form-data is required' }
       return
     }
-    const storageRoot = path.resolve(ctx.baseDir, 'data/chatluna-memes')
+    const storageRoot = getStorageRoot(ctx.baseDir)
     await fs.mkdir(storageRoot, { recursive: true })
     const tempDir = await fs.mkdtemp(path.join(storageRoot, '.temp_upload-'))
     const form = formidable({
