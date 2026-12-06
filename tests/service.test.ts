@@ -3,6 +3,7 @@ import fs from 'fs/promises'
 import os from 'os'
 import path from 'path'
 import { ChatLunaMemesService, DUPLICATE_IMAGE_ERROR_CODE, hashImageBuffer, isDuplicateImageError } from '../src/service'
+import * as downloadModule from '../src/download'
 import { MAX_IMAGE_BYTES } from '../src/constants'
 
 const PNG_HEADER = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
@@ -309,24 +310,26 @@ describe('图片存储一致性', () => {
   })
 
   it('外链读取走 downloadImage 的 SSRF 与大小限制校验', async () => {
-    const { service, http } = await fixture()
+    const { service } = await fixture()
     await service.addLinksToCollection('source', [
       'http://127.0.0.1/internal.png',
       'https://example.com/public.png',
     ])
 
-    // 内网地址被 SSRF 拦截，不应发出 HTTP 请求。
-    expect(await service.getLocalImageBuffer('source', 'link_1')).toBeNull()
-    expect(http.get).not.toHaveBeenCalled()
+    const spy = vi.spyOn(downloadModule, 'downloadImage')
+    try {
+      // 内网地址被 downloadImage 的 SSRF 防护拦截。
+      expect(await service.getLocalImageBuffer('source', 'link_1')).toBeNull()
+      expect(spy).toHaveBeenCalledWith(expect.anything(), 'http://127.0.0.1/internal.png', MAX_IMAGE_BYTES)
 
-    const payload = png('remote')
-    http.get.mockResolvedValueOnce(payload.buffer.slice(payload.byteOffset, payload.byteOffset + payload.byteLength))
-    const fetched = await service.getLocalImageBuffer('source', 'link_2')
-    expect(fetched?.buffer).toEqual(payload)
-    expect(http.get).toHaveBeenCalledWith('https://example.com/public.png', expect.objectContaining({
-      responseType: 'arraybuffer',
-      maxContentLength: MAX_IMAGE_BYTES,
-    }))
+      const payload = png('remote')
+      spy.mockResolvedValueOnce(payload)
+      const fetched = await service.getLocalImageBuffer('source', 'link_2')
+      expect(fetched?.buffer).toEqual(payload)
+      expect(spy).toHaveBeenLastCalledWith(expect.anything(), 'https://example.com/public.png', MAX_IMAGE_BYTES)
+    } finally {
+      spy.mockRestore()
+    }
   })
 
   it('外部图源新增与更新强制校验 http/https 协议', async () => {

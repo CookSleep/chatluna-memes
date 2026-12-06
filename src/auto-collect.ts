@@ -6,7 +6,7 @@ import {
 } from './constants'
 import { downloadImage } from './download'
 import { getExtFromMagicBytes } from './image-format'
-import { hashImageBuffer } from './service'
+import { hashImageBuffer, isDuplicateImageError } from './service'
 import { getDailyKey } from './utils'
 
 interface AutoCollectFrequencyRecord {
@@ -235,8 +235,7 @@ export function applyAutoCollect(ctx: Context, config: Settings) {
           if (reserved && autoCollectDailyLimits.get(groupId) === reserved && reserved.count > 0) {
             reserved.count--
           }
-          const message = error instanceof Error ? error.message : String(error)
-          if (message.startsWith('Duplicate image')) {
+          if (isDuplicateImageError(error)) {
             collected = true
             continue
           }
