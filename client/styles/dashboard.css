@@ -1072,7 +1072,10 @@
   transition: border-color .15s, box-shadow .15s;
 }
 .cm-chip-box:focus-within { border-color: var(--cm-primary); box-shadow: 0 0 0 3px var(--cm-primary-soft); }
+.cm-chip-box.is-invalid { border-color: var(--cm-danger); }
+.cm-chip-box.is-invalid:focus-within { box-shadow: 0 0 0 3px var(--cm-danger-soft); }
 .cm-chip-input { flex: 1; min-width: 140px; height: 26px; border: 0; outline: none; background: transparent; color: var(--cm-text); font: inherit; font-size: 13.5px; }
+.cm-chip-input.cm-mono { font-family: var(--cm-font-mono); }
 .cm-editor { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 20px; }
 .cm-editor-preview { display: flex; flex-direction: column; gap: 10px; }
 .cm-editor-preview img {
@@ -1187,6 +1190,7 @@ body:has(.cm-selection-bar) .cm-toast-layer { bottom: 84px; }
   padding: 16px 0; border-top: 1px solid var(--cm-border);
 }
 .cm-setting.is-block { grid-template-columns: minmax(0, 1fr); }
+.cm-setting-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 .cm-setting-text label { display: block; font-size: 13.5px; font-weight: 600; color: var(--cm-text); }
 .cm-setting-text p { margin: 4px 0 0; color: var(--cm-text-3); font-size: 12.5px; line-height: 1.6; text-wrap: pretty; }
 .cm-setting-text code, .cm-config-heading code, .cm-callout code {

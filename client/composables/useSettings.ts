@@ -3,7 +3,11 @@ import { sendChatLunaMemes } from './rpc'
 import type { ShowToast } from './useToast'
 import type { DialogOptions } from './useDialog'
 import type { ConsoleSettingsPayload } from '../../src/console-rpc'
-import { DEFAULT_SETTINGS, NUMBER_RULES, normalizeBackendPath, type NumericSettingKey, type Settings } from '../../src/settings'
+import {
+  cloneSettings, DEFAULT_SETTINGS, isSettingEqual, isValidSessionEntry,
+  NUMBER_RULES, normalizeBackendPath, parseSessionEntries,
+  type NumericSettingKey, type Settings,
+} from '../../src/settings'
 
 interface SettingsDeps {
   showToast: ShowToast
@@ -20,15 +24,35 @@ export function useSettings({ showToast, confirmDialog, onSaved }: SettingsDeps)
   const configDraft = ref<Settings | null>(null)
   const configLoading = ref(false)
   const configSaving = ref(false)
+  /** 「自动收集」名单输入框尚未按回车提交的文本。 */
+  const collectSessionInput = ref('')
   /** 从其他页面跳过来时要定位的分区或设置项 id，「配置」页处理后清空。 */
   const configTarget = ref<string | null>(null)
   let annotatorPoll: ReturnType<typeof setTimeout> | undefined
+
+  function getMergedSessionList(draftList: string[], rawInput: string): string[] {
+    const entries = parseSessionEntries(rawInput)
+    if (!entries.length) return draftList
+    const next = [...draftList]
+    for (const entry of entries) {
+      if (isValidSessionEntry(entry) && !next.includes(entry)) next.push(entry)
+    }
+    return next
+  }
 
   const configChangedKeys = computed(() => {
     const saved = configData.value?.settings
     const draft = configDraft.value
     if (!saved || !draft) return []
-    return settingKeys.filter((key) => draft[key] !== saved[key])
+    const pendingEntries = parseSessionEntries(collectSessionInput.value)
+    const hasInvalidPending = pendingEntries.some((entry) => !isValidSessionEntry(entry))
+    const mergedSessions = getMergedSessionList(draft.autoCollectSessionList, collectSessionInput.value)
+    return settingKeys.filter((key) => {
+      if (key === 'autoCollectSessionList') {
+        return hasInvalidPending || !isSettingEqual(mergedSessions, saved.autoCollectSessionList)
+      }
+      return !isSettingEqual(draft[key], saved[key])
+    })
   })
   const configDirty = computed(() => configChangedKeys.value.length > 0)
 
@@ -48,13 +72,17 @@ export function useSettings({ showToast, confirmDialog, onSaved }: SettingsDeps)
     if (!normalizeBackendPath(draft.backendPath)) errors.backendPath = '只能包含字母、数字和 . _ ~ -，且不能有 . 或 .. 段'
     if (!draft.injectVariablesPrompt.trim()) errors.injectVariablesPrompt = '提示词不能为空'
     if (!draft.annotatePrompt.trim()) errors.annotatePrompt = '提示词不能为空'
+    const invalidSession = [...draft.autoCollectSessionList, ...parseSessionEntries(collectSessionInput.value)]
+      .find((entry) => !isValidSessionEntry(entry))
+    if (invalidSession) errors.autoCollectSessionList = `会话 ID「${invalidSession}」格式不正确`
     return errors
   })
   const configValid = computed(() => Object.keys(configErrors.value).length === 0)
 
   function applyPayload(payload: ConsoleSettingsPayload) {
     configData.value = payload
-    configDraft.value = { ...payload.settings }
+    configDraft.value = cloneSettings(payload.settings)
+    collectSessionInput.value = ''
   }
 
   async function loadConfig() {
@@ -87,18 +115,45 @@ export function useSettings({ showToast, confirmDialog, onSaved }: SettingsDeps)
   }
 
   function resetConfigDraft() {
-    if (configData.value) configDraft.value = { ...configData.value.settings }
+    if (configData.value) configDraft.value = cloneSettings(configData.value.settings)
+    collectSessionInput.value = ''
   }
 
   function restoreConfigDefault(key: keyof Settings) {
-    if (configDraft.value) (configDraft.value as any)[key] = DEFAULT_SETTINGS[key]
+    if (configDraft.value) (configDraft.value as any)[key] = cloneSettings(DEFAULT_SETTINGS)[key]
+  }
+
+  /** 将输入框中的会话 ID 合并进草稿列表；返回 false 表示有格式错误未清空。 */
+  function commitCollectSessionInput(raw = collectSessionInput.value, silentDuplicate = false): boolean {
+    const draft = configDraft.value
+    if (!draft) return true
+    const entries = parseSessionEntries(raw)
+    if (!entries.length) { collectSessionInput.value = ''; return true }
+    const invalid = entries.find((entry) => !isValidSessionEntry(entry))
+    if (invalid) {
+      showToast(`会话 ID「${invalid}」格式不正确`, 'error')
+      return false
+    }
+    const next = [...draft.autoCollectSessionList]
+    for (const entry of entries) {
+      if (!next.includes(entry)) next.push(entry)
+    }
+    collectSessionInput.value = ''
+    if (next.length === draft.autoCollectSessionList.length) {
+      if (!silentDuplicate) showToast('该会话已在名单中', 'info')
+      return true
+    }
+    draft.autoCollectSessionList = next
+    return true
   }
 
   async function saveConfig() {
     const draft = configDraft.value
     if (!draft || !configDirty.value || configSaving.value) return
     if (!configValid.value) { showToast('有设置项填写不正确，请先修改', 'error'); return }
+    if (collectSessionInput.value.trim() && !commitCollectSessionInput(collectSessionInput.value, true)) return
     const changed = configChangedKeys.value
+    if (!changed.length) return
     if (changed.includes('backendPath') && !await confirmDialog({
       title: '修改路由前缀？',
       message: '所有随机图地址都会换成新前缀，已经发出去或写进其他地方的旧地址将无法访问。',
@@ -110,8 +165,8 @@ export function useSettings({ showToast, confirmDialog, onSaved }: SettingsDeps)
     try {
       const result = await sendChatLunaMemes('chatluna-memes/updateSettings', patch)
       if (!result.ok) { showToast(result.error, 'error'); return }
-      configData.value = { ...configData.value!, settings: result.settings }
-      configDraft.value = { ...result.settings }
+      configData.value = { ...configData.value!, settings: cloneSettings(result.settings) }
+      configDraft.value = cloneSettings(result.settings)
       showToast('已保存配置', 'success')
       await onSaved()
       // 换模型后标注器在后台加载，每 2 秒看一次状态，就绪或约 30 秒后停止。
@@ -138,6 +193,7 @@ export function useSettings({ showToast, confirmDialog, onSaved }: SettingsDeps)
 
   return {
     configData, configDraft, configLoading, configSaving, configTarget, configChangedKeys, configDirty, configErrors, configValid,
+    collectSessionInput, commitCollectSessionInput,
     loadConfig, refreshConfigStatus, resetConfigDraft, restoreConfigDefault, saveConfig, confirmLeaveConfig,
   }
 }

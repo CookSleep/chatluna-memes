@@ -1,5 +1,5 @@
 import type {} from '@chatluna/ui-client/client'
-import type { Settings, SettingsPatchResult } from './settings'
+import type { AutoCollectFilterMode, Settings, SettingsPatchResult } from './settings'
 
 export type ConsoleDate = string | Date
 
@@ -63,6 +63,8 @@ export interface ConsoleSimilarStagedImagesResult {
 
 export interface ConsoleAutoCollectSettings {
   enabled: boolean
+  filterMode: AutoCollectFilterMode
+  sessionListCount: number
   windowMinutes: number
   threshold: number
   minSizeKB: number

@@ -6,7 +6,7 @@ import path from 'path'
 import { randomUUID } from 'crypto'
 import { withStorageLock } from './storage'
 import { migrateLegacySettings } from './migration'
-import { applySettingsPatch, diffFromDefaults, resolveSettings, type Settings, type SettingsPatchResult } from './settings'
+import { applySettingsPatch, cloneSettings, diffFromDefaults, resolveSettings, type Settings, type SettingsPatchResult } from './settings'
 
 declare module 'cordis' {
   interface Events {
@@ -70,10 +70,10 @@ export class SettingsStore {
       } finally {
         await fs.rm(temp, { force: true })
       }
-      const previous = { ...this.value }
+      const previous = cloneSettings(this.value)
       Object.assign(this.value, result.settings)
       this.ctx.emit(SETTINGS_UPDATED, previous, this.value)
-      return { ok: true, settings: { ...this.value } }
+      return { ok: true, settings: cloneSettings(this.value) }
     })
   }
 }

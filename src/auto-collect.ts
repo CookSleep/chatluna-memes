@@ -1,6 +1,6 @@
 import type { Context } from 'cordis'
 import { h, type Session } from '@satorijs/core'
-import type { Settings } from './settings'
+import { DEFAULT_SETTINGS, isAutoCollectSessionAllowed, type Settings } from './settings'
 import {
   FREQUENCY_TRACKER_CLEANUP_RATIO,
   MAX_FREQUENCY_TRACKER_SIZE,
@@ -20,13 +20,60 @@ interface AutoCollectDailyLimitRecord {
   count: number
 }
 
-/** 取出消息里的图片地址；不同适配器分别用 image 和 img 元素。 */
+/** 取出消息里的图片地址（供手动偷图命令使用）；不同适配器分别用 image 和 img 元素。 */
 export function getMessageImages(elements: h[] = []): string[] {
   return h
     .select(elements, 'image')
     .concat(h.select(elements, 'img'))
     .map((img) => img.attrs.url || img.attrs.src)
     .filter(Boolean)
+}
+
+interface MessageElementLike {
+  type?: string
+  attrs?: Record<string, any>
+  children?: MessageElementLike[]
+}
+
+function isStickerImageElement(el: MessageElementLike): boolean {
+  const attrs = el.attrs || {}
+  if (attrs.sticker === true || attrs.sticker === 'true') return true
+  const subType = attrs.subType ?? attrs.sub_type ?? attrs['sub-type']
+  if (subType === 1 || subType === '1') return true
+  if (attrs.summary === '[动画表情]') return true
+  if (attrs.emojiId || attrs.emoji_id) return true
+  if (attrs.setName || attrs.set_name) return true
+  return false
+}
+
+/**
+ * 仅提取消息中的表情包图片地址，跳过普通图片、系统内置小黄脸（face）和引用转发内容。
+ * 兼容 OneBot 动画表情／商城表情、Discord 贴纸、Telegram 贴纸及通用 sticker 标记。
+ */
+export function getMessageStickerImages(elements: MessageElementLike[] = []): string[] {
+  const urls: string[] = []
+  const visit = (nodes: MessageElementLike[], insideSticker = false) => {
+    for (const el of nodes) {
+      if (!el || typeof el !== 'object') continue
+      if (el.type === 'face' || el.type === 'quote' || el.type === 'forward') continue
+      if (el.type === 'sticker' || el.type === 'mface') {
+        const directUrl = el.attrs?.url || el.attrs?.src
+        if (directUrl) urls.push(directUrl)
+        if (el.children?.length) visit(el.children, true)
+        continue
+      }
+      if (el.type === 'img' || el.type === 'image') {
+        if (insideSticker || isStickerImageElement(el)) {
+          const url = el.attrs?.url || el.attrs?.src
+          if (url) urls.push(url)
+        }
+        continue
+      }
+      if (el.children?.length) visit(el.children, insideSticker)
+    }
+  }
+  visit(elements)
+  return urls
 }
 
 function getSessionGroupId(session: Session): string {
@@ -122,12 +169,14 @@ export function applyAutoCollect(ctx: Context, config: Settings) {
   const autoCollectFrequencyTracker = new Map<string, AutoCollectFrequencyRecord>()
   const autoCollectDailyLimits = new Map<string, AutoCollectDailyLimitRecord>()
 
-  const windowMinutes = Math.max(1, config.emojiFrequencyWindowMinutes || 10)
+  const windowMinutes = Math.max(1, config.emojiFrequencyWindowMinutes || DEFAULT_SETTINGS.emojiFrequencyWindowMinutes)
   const windowMs = windowMinutes * 60 * 1000
-  const threshold = Math.max(1, config.emojiFrequencyThreshold || 3)
-  const minBytes = Math.max(0, config.minEmojiSize ?? 4) * 1024
-  const maxBytes = Math.max(1, config.maxEmojiSize || 15) * 1024 * 1024
-  const dailyLimit = Math.max(1, config.groupAutoCollectLimit || 300)
+  const threshold = Math.max(1, config.emojiFrequencyThreshold || DEFAULT_SETTINGS.emojiFrequencyThreshold)
+  const minBytes = Math.max(0, config.minEmojiSize ?? DEFAULT_SETTINGS.minEmojiSize) * 1024
+  const maxBytes = Math.max(1, config.maxEmojiSize || DEFAULT_SETTINGS.maxEmojiSize) * 1024 * 1024
+  const dailyLimit = Math.max(1, config.groupAutoCollectLimit || DEFAULT_SETTINGS.groupAutoCollectLimit)
+  const filterMode = config.autoCollectFilterMode
+  const sessionList = config.autoCollectSessionList
 
   ctx.on('message', async (session) => {
     if (session.isDirect) return
@@ -135,10 +184,11 @@ export function applyAutoCollect(ctx: Context, config: Settings) {
 
     const groupId = getSessionGroupId(session)
     if (!groupId) return
+    if (!isAutoCollectSessionAllowed(session, filterMode, sessionList)) return
 
     if (isDailyAutoCollectLimitReached(groupId, dailyLimit, autoCollectDailyLimits)) return
 
-    const imageUrls = getMessageImages(session.elements)
+    const imageUrls = getMessageStickerImages(session.elements)
     if (!imageUrls.length) return
 
     const service = ctx.chatluna_memes
@@ -172,7 +222,7 @@ export function applyAutoCollect(ctx: Context, config: Settings) {
             buffer,
             `auto-${Date.now()}${ext}`,
             `auto:${groupId}`,
-            `${windowMinutes} 分钟内出现 ${frequency.count} 次`
+            frequency.count > 1 ? `${windowMinutes} 分钟内出现 ${frequency.count} 次` : '群聊自动收集表情包'
           )
           collected = true
         } finally {
@@ -188,5 +238,6 @@ export function applyAutoCollect(ctx: Context, config: Settings) {
   })
 
   ctx.interval(() => cleanupAutoCollectFrequency(windowMs, autoCollectFrequencyTracker), Math.max(60 * 1000, windowMs))
-  ctx.logger('chatluna-memes').info(`Auto collect started: ${windowMinutes}m/${threshold} times, ${config.minEmojiSize ?? 4}KB-${config.maxEmojiSize || 15}MB, ${dailyLimit}/day/group`)
+  const filterSummary = `${filterMode}(${sessionList.length})`
+  ctx.logger('chatluna-memes').info(`Auto collect started: ${windowMinutes}m/${threshold} times, ${config.minEmojiSize ?? DEFAULT_SETTINGS.minEmojiSize}KB-${config.maxEmojiSize || DEFAULT_SETTINGS.maxEmojiSize}MB, ${dailyLimit}/day/group, ${filterSummary}`)
 }

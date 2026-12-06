@@ -119,16 +119,16 @@
             <span class="cm-config-icon"><Icon name="inbox" /></span>
             <div class="cm-config-heading">
               <h3>自动收集</h3>
-              <p class="cm-hint">监听群聊图片，同一张图短时间内反复出现时放进待审区，由你确认后再归档。</p>
+              <p class="cm-hint">监听群聊中的表情包（忽略普通图片和系统小黄脸），满足条件后放进待审区，由你确认后再归档。</p>
             </div>
-            <SwitchToggle v-model="configDraft.autoCollect" label="自动收集群聊图片" />
+            <SwitchToggle v-model="configDraft.autoCollect" label="自动收集群聊表情包" />
           </header>
 
           <div class="cm-config-body" :class="{ 'is-off': !configDraft.autoCollect }">
             <div class="cm-setting">
               <div class="cm-setting-text">
                 <label>触发条件</label>
-                <p>在同一个群里统计，已经在表情包或待审区里的图片不会重复收集。</p>
+                <p>在同一个群里统计，设为 1 次时收到表情包即收集；已在表情包或待审区里的不会重复收集。</p>
               </div>
               <div class="cm-setting-control">
                 <div class="cm-setting-inline">
@@ -144,7 +144,7 @@
 
             <div class="cm-setting">
               <div class="cm-setting-text">
-                <label>图片体积</label>
+                <label>表情包体积</label>
                 <p>QQ 表情多在 5~40 KB，下限设得太高会漏掉大部分表情。</p>
               </div>
               <div class="cm-setting-control">
@@ -167,6 +167,78 @@
               <div class="cm-setting-control">
                 <SettingNumber v-model="configDraft.groupAutoCollectLimit" unit="张" label="每群每日上限" :min="rules.groupAutoCollectLimit.min" :max="rules.groupAutoCollectLimit.max" :error="configErrors.groupAutoCollectLimit" />
                 <p v-if="configErrors.groupAutoCollectLimit" class="cm-field-error">{{ configErrors.groupAutoCollectLimit }}</p>
+              </div>
+            </div>
+
+            <div class="cm-setting">
+              <div class="cm-setting-text">
+                <label>名单模式</label>
+                <p v-if="configDraft.autoCollectFilterMode === 'blacklist'">收集所有群聊，排除下方名单中的会话；名单为空时收集全部群聊。</p>
+                <p v-else>只收集下方名单中的会话；名单为空时不会收集任何群聊。</p>
+              </div>
+              <div class="cm-setting-control">
+                <div class="cm-segmented" role="radiogroup" aria-label="名单模式">
+                  <button
+                    type="button"
+                    role="radio"
+                    :aria-checked="configDraft.autoCollectFilterMode === 'blacklist'"
+                    :class="{ 'is-active': configDraft.autoCollectFilterMode === 'blacklist' }"
+                    @click="configDraft.autoCollectFilterMode = 'blacklist'"
+                  >黑名单</button>
+                  <button
+                    type="button"
+                    role="radio"
+                    :aria-checked="configDraft.autoCollectFilterMode === 'whitelist'"
+                    :class="{ 'is-active': configDraft.autoCollectFilterMode === 'whitelist' }"
+                    @click="configDraft.autoCollectFilterMode = 'whitelist'"
+                  >白名单</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="cm-setting is-block">
+              <div class="cm-setting-text">
+                <div class="cm-setting-head">
+                  <label for="cm-cfg-collect-sessions">{{ configDraft.autoCollectFilterMode === 'whitelist' ? '白名单会话' : '黑名单会话' }}</label>
+                  <button
+                    v-if="configDraft.autoCollectSessionList.length"
+                    type="button"
+                    class="cm-btn is-small is-ghost"
+                    @click="configDraft.autoCollectSessionList = []"
+                  >清空（{{ configDraft.autoCollectSessionList.length }}）</button>
+                </div>
+                <p>填写群号或频道 ID，多平台可写成 <code>平台:ID</code>（如 <code>onebot:123456789</code>）。<br />按回车添加，支持用逗号、空格或换行一次粘贴多个。</p>
+              </div>
+              <div class="cm-setting-control">
+                <div
+                  class="cm-chip-box"
+                  :class="{ 'is-invalid': configErrors.autoCollectSessionList }"
+                  @click="$event.target === $event.currentTarget && collectSessionInputEl?.focus()"
+                >
+                  <span v-for="sessionId in configDraft.autoCollectSessionList" :key="sessionId" class="cm-tag is-alias is-removable cm-mono">
+                    <span class="cm-tag-text" :title="sessionId">{{ sessionId }}</span>
+                    <button type="button" title="移除" @click.stop="removeCollectSession(sessionId)">×</button>
+                  </span>
+                  <input
+                    id="cm-cfg-collect-sessions"
+                    ref="collectSessionInputEl"
+                    v-model="collectSessionInput"
+                    class="cm-chip-input cm-mono"
+                    :placeholder="configDraft.autoCollectSessionList.length ? '继续添加…' : '输入群号或频道 ID 后按回车添加'"
+                    spellcheck="false"
+                    autocomplete="off"
+                    @keydown.enter.prevent="$event.isComposing || commitCollectSessionInput()"
+                    @paste="onPasteCollectSessions"
+                  />
+                  <button
+                    v-if="collectSessionInput.trim()"
+                    type="button"
+                    class="cm-btn is-small is-soft"
+                    @click.stop="commitCollectSessionInput()"
+                  >添加</button>
+                </div>
+                <p v-if="configErrors.autoCollectSessionList" class="cm-field-error">{{ configErrors.autoCollectSessionList }}</p>
+                <p v-else-if="configDraft.autoCollectFilterMode === 'whitelist' && !configDraft.autoCollectSessionList.length" class="cm-hint">当前白名单为空，自动收集不会生效。</p>
               </div>
             </div>
           </div>
@@ -351,7 +423,7 @@ import { DEFAULT_SETTINGS, MAX_RETRY_DELAY, NUMBER_RULES, type NumericSettingKey
 const sections = [
   { id: 'cm-config-access', label: '访问地址', icon: 'globe', keys: ['selfUrl', 'backendPath'] },
   { id: 'cm-config-chatluna', label: 'ChatLuna 注入', icon: 'message', keys: ['injectVariables', 'injectVariablesPrompt'] },
-  { id: 'cm-config-collect', label: '自动收集', icon: 'inbox', keys: ['autoCollect', 'emojiFrequencyWindowMinutes', 'emojiFrequencyThreshold', 'minEmojiSize', 'maxEmojiSize', 'groupAutoCollectLimit'] },
+  { id: 'cm-config-collect', label: '自动收集', icon: 'inbox', keys: ['autoCollect', 'autoCollectFilterMode', 'autoCollectSessionList', 'emojiFrequencyWindowMinutes', 'emojiFrequencyThreshold', 'minEmojiSize', 'maxEmojiSize', 'groupAutoCollectLimit'] },
   { id: 'cm-config-staging', label: '待审区', icon: 'layers', keys: ['similarityThreshold', 'stagingRetentionDays'] },
   { id: 'cm-config-ai', label: 'AI 标注', icon: 'sparkles', keys: ['model', 'autoAnnotate', 'aiDailyLimit', 'annotatePrompt', 'aiConcurrency', 'aiMaxAttempts', 'aiRetryDelay', 'aiRequestTimeout'] },
 ] as const
@@ -379,10 +451,11 @@ export default defineComponent({
   components: { NativeSelect, Icon, LoadingSpinner, SwitchToggle, SettingNumber },
   setup() {
     const ctx = useDashboardContext()
-    const { configData, configDraft, configChangedKeys, configDirty, configTarget, saveConfig } = ctx
+    const { configData, configDraft, configChangedKeys, configDirty, configTarget, collectSessionInput, commitCollectSessionInput, saveConfig } = ctx
     const activeSection = ref<string>(sections[0].id)
     const injectVariablesPrompt = ref<HTMLTextAreaElement | null>(null)
     const annotatePrompt = ref<HTMLTextAreaElement | null>(null)
+    const collectSessionInputEl = ref<HTMLInputElement | null>(null)
     const advancedOpen = ref(false)
 
     const examplePrefix = computed(() => {
@@ -451,6 +524,24 @@ export default defineComponent({
       })
     }
 
+    function onPasteCollectSessions(event: ClipboardEvent) {
+      const text = event.clipboardData?.getData('text') || ''
+      if (!/[\s,，;；]/.test(text.trim())) return
+      event.preventDefault()
+      const el = collectSessionInputEl.value
+      const current = collectSessionInput.value
+      const start = el?.selectionStart ?? current.length
+      const end = el?.selectionEnd ?? current.length
+      const combined = current.slice(0, start) + text + current.slice(end)
+      if (!commitCollectSessionInput(combined)) collectSessionInput.value = combined
+    }
+
+    function removeCollectSession(sessionId: string) {
+      const draft = configDraft.value
+      if (!draft) return
+      draft.autoCollectSessionList = draft.autoCollectSessionList.filter((item) => item !== sessionId)
+    }
+
     // 请求控制里有改动时（比如撤销后重新打开）保持展开，免得改动藏起来。
     watch(configChangedKeys, (keys) => {
       if (keys.some((key) => (advancedKeys as string[]).includes(key))) advancedOpen.value = true
@@ -511,8 +602,9 @@ export default defineComponent({
       sections, advancedFields, advancedKeys, injectTokens, annotateTokens,
       rules: NUMBER_RULES, defaults: DEFAULT_SETTINGS as Settings,
       activeSection, advancedOpen, examplePrefix, rangeFill, modelOptions, annotatorState,
-      injectVariablesPrompt, annotatePrompt,
+      injectVariablesPrompt, annotatePrompt, collectSessionInputEl,
       sectionChanged, scrollToSection, toggleRetention, insertToken,
+      onPasteCollectSessions, removeCollectSession,
     }
   },
 })

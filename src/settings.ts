@@ -32,6 +32,8 @@ export const DEFAULT_INJECT_PROMPT = `你可以发送表情包来表达情绪或
 - 拿不准选哪一项时，用 {base_url}{backend_path}?q=关键词 在全部表情包里搜索
 - 不必每次都发，合适的时候再发`
 
+export type AutoCollectFilterMode = 'blacklist' | 'whitelist'
+
 export interface Settings {
   /** 对外地址，留空时使用 Koishi 的 server.selfUrl。 */
   selfUrl: string
@@ -40,6 +42,8 @@ export interface Settings {
   injectVariables: boolean
   injectVariablesPrompt: string
   autoCollect: boolean
+  autoCollectFilterMode: AutoCollectFilterMode
+  autoCollectSessionList: string[]
   emojiFrequencyWindowMinutes: number
   emojiFrequencyThreshold: number
   /** KB */
@@ -71,11 +75,13 @@ export const DEFAULT_SETTINGS: Settings = {
   injectVariables: true,
   injectVariablesPrompt: DEFAULT_INJECT_PROMPT,
   autoCollect: false,
+  autoCollectFilterMode: 'blacklist',
+  autoCollectSessionList: [],
   emojiFrequencyWindowMinutes: 10,
-  emojiFrequencyThreshold: 3,
+  emojiFrequencyThreshold: 1,
   minEmojiSize: 4,
-  maxEmojiSize: 15,
-  groupAutoCollectLimit: 300,
+  maxEmojiSize: 10,
+  groupAutoCollectLimit: 50,
   similarityThreshold: 0.9,
   stagingRetentionDays: 0,
   model: '',
@@ -112,7 +118,74 @@ export const NUMBER_RULES: Record<NumericSettingKey, NumberRule> = {
 }
 
 const BOOLEAN_KEYS = ['injectVariables', 'autoCollect', 'autoAnnotate'] as const
+const FILTER_MODES: readonly AutoCollectFilterMode[] = ['blacklist', 'whitelist']
 const PROMPT_KEYS = { injectVariablesPrompt: 'ChatLuna 提示词', annotatePrompt: '标注提示词' } as const
+
+function cleanSessionEntry(raw: string): string {
+  return raw.trim().replace(/：/g, ':').replace(/\s*:\s*/g, ':')
+}
+
+export function isValidSessionEntry(entry: string): boolean {
+  return !!entry && !/\s/.test(entry) && !entry.startsWith(':') && !entry.endsWith(':')
+}
+
+/** 解析表单输入或粘贴的会话列表：容忍全角冒号、冒号旁空格及逗号／空格／换行分隔。 */
+export function parseSessionEntries(raw: string): string[] {
+  const normalized = raw.replace(/\s*[:：]\s*/g, ':')
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const part of normalized.split(/[\s,，;；]+/)) {
+    const entry = cleanSessionEntry(part)
+    if (!entry || seen.has(entry)) continue
+    seen.add(entry)
+    result.push(entry)
+  }
+  return result
+}
+
+function cleanSessionList(items: unknown[]): string[] {
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const item of items) {
+    if (typeof item !== 'string') continue
+    const entry = cleanSessionEntry(item)
+    if (!isValidSessionEntry(entry) || seen.has(entry)) continue
+    seen.add(entry)
+    result.push(entry)
+  }
+  return result
+}
+
+export function isSettingEqual(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((item, index) => item === b[index])
+  }
+  return a === b
+}
+
+export function cloneSettings(settings: Settings): Settings {
+  return { ...settings, autoCollectSessionList: [...settings.autoCollectSessionList] }
+}
+
+/** 同时支持群号／频道 ID，以及带平台前缀的 platform:id 写法（平台名不区分大小写）。 */
+export function isAutoCollectSessionAllowed(
+  session: { platform?: string; guildId?: string; channelId?: string },
+  mode: AutoCollectFilterMode,
+  list: string[],
+): boolean {
+  const candidates = [session.guildId, session.channelId].filter(Boolean) as string[]
+  if (!candidates.length) return false
+  const platform = session.platform?.toLowerCase()
+  const matched = list.some((entry) => {
+    const colon = entry.indexOf(':')
+    const entryPlatform = colon > 0 ? entry.slice(0, colon).toLowerCase() : ''
+    const entryId = colon > 0 ? entry.slice(colon + 1) : ''
+    return candidates.some((id) =>
+      entry === id || (!!platform && !!entryPlatform && platform === entryPlatform && entryId === id)
+    )
+  })
+  return mode === 'whitelist' ? matched : !matched
+}
 
 function normalizeSelfUrl(value: string): string | null {
   const url = value.trim().replace(/\/+$/, '')
@@ -141,7 +214,7 @@ export type SettingsPatchResult = { ok: true; settings: Settings } | { ok: false
 /** 严格校验管理页提交的修改，任何一项不合法都整体拒绝。 */
 export function applySettingsPatch(current: Settings, patch: unknown): SettingsPatchResult {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return { ok: false, error: '设置格式不正确' }
-  const next: Settings = { ...current }
+  const next = cloneSettings(current)
   for (const [key, value] of Object.entries(patch as Record<string, unknown>)) {
     if (!hasOwn(DEFAULT_SETTINGS, key)) return { ok: false, error: `未知的设置项：${key}` }
     if (hasOwn(NUMBER_RULES, key)) {
@@ -151,6 +224,26 @@ export function applySettingsPatch(current: Settings, patch: unknown): SettingsP
     } else if ((BOOLEAN_KEYS as readonly string[]).includes(key)) {
       if (typeof value !== 'boolean') return { ok: false, error: `设置项 ${key} 需要是开关` }
       ;(next as any)[key] = value
+    } else if (key === 'autoCollectFilterMode') {
+      if (typeof value !== 'string' || !(FILTER_MODES as readonly string[]).includes(value)) {
+        return { ok: false, error: '名单模式只能是黑名单或白名单' }
+      }
+      next.autoCollectFilterMode = value as AutoCollectFilterMode
+    } else if (key === 'autoCollectSessionList') {
+      if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) {
+        return { ok: false, error: '会话名单需要是文本列表' }
+      }
+      const seen = new Set<string>()
+      const cleaned: string[] = []
+      for (const rawItem of value) {
+        const entry = cleanSessionEntry(rawItem)
+        if (!entry) continue
+        if (!isValidSessionEntry(entry)) return { ok: false, error: `会话 ID「${entry}」格式不正确` }
+        if (seen.has(entry)) continue
+        seen.add(entry)
+        cleaned.push(entry)
+      }
+      next.autoCollectSessionList = cleaned
     } else {
       if (typeof value !== 'string') return { ok: false, error: `设置项 ${key} 需要是文本` }
       if (key === 'selfUrl') {
@@ -181,7 +274,7 @@ function hasOwn(target: object, key: string): boolean {
 /** 宽松读取已保存或迁移来的设置：不合法的项退回默认值，数字夹到允许范围内。 */
 export function resolveSettings(input: unknown): Settings {
   const source = input && typeof input === 'object' ? input as Record<string, unknown> : {}
-  const result: Settings = { ...DEFAULT_SETTINGS }
+  const result = cloneSettings(DEFAULT_SETTINGS)
   for (const key of Object.keys(DEFAULT_SETTINGS) as (keyof Settings)[]) {
     const value = source[key]
     if (value === undefined || value === null) continue
@@ -192,6 +285,12 @@ export function resolveSettings(input: unknown): Settings {
       ;(result as any)[key] = rule.integer ? Math.round(clamped) : clamped
     } else if ((BOOLEAN_KEYS as readonly string[]).includes(key)) {
       if (typeof value === 'boolean') (result as any)[key] = value
+    } else if (key === 'autoCollectFilterMode') {
+      if (typeof value === 'string' && (FILTER_MODES as readonly string[]).includes(value)) {
+        result.autoCollectFilterMode = value as AutoCollectFilterMode
+      }
+    } else if (key === 'autoCollectSessionList') {
+      if (Array.isArray(value)) result.autoCollectSessionList = cleanSessionList(value)
     } else if (typeof value === 'string') {
       if (key === 'selfUrl') result.selfUrl = normalizeSelfUrl(value) ?? ''
       else if (key === 'backendPath') result.backendPath = normalizeBackendPath(value) ?? DEFAULT_SETTINGS.backendPath
@@ -207,5 +306,7 @@ export function resolveSettings(input: unknown): Settings {
 
 /** 只保存和默认值不同的项，以后调整默认值时没改过的设置能跟着更新。 */
 export function diffFromDefaults(settings: Settings): Partial<Settings> {
-  return Object.fromEntries(Object.entries(settings).filter(([key, value]) => DEFAULT_SETTINGS[key as keyof Settings] !== value)) as Partial<Settings>
+  return Object.fromEntries(
+    Object.entries(settings).filter(([key, value]) => !isSettingEqual(DEFAULT_SETTINGS[key as keyof Settings], value))
+  ) as Partial<Settings>
 }
