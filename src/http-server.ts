@@ -102,7 +102,8 @@ export function applyServer(ctx: Context, config: Settings, service: ChatLunaMem
   const guard = adminHttpGuard(ctx)
   const server = Object.fromEntries(['get', 'post'].map((method) => [method,
     (route: string, handler: (koa: any, next: () => Promise<void>) => Promise<void>) => {
-      if (!route.startsWith(`${basePath}/api/admin/`)) {
+      const isAdminRoute = route.startsWith(`${basePath}/api/admin/`) || route === `${basePath}/api/homepage-data`
+      if (!isAdminRoute) {
         return (ctx.server as any)[method](route, handler)
       }
       // 管理路由只做鉴权；请求体（multipart）由各自处理器在鉴权后解析。
@@ -166,7 +167,9 @@ export function applyServer(ctx: Context, config: Settings, service: ChatLunaMem
           const buffer = await fs.readFile(file.filepath)
           const result = await service.addLocalImageBuffer(collectionName, buffer, file.originalFilename || undefined)
           uploaded.push(result.filename)
-          rowsToAnnotate.push({ id: result.id, collection: collectionName, filename: result.filename })
+          if (result.created) {
+            rowsToAnnotate.push({ id: result.id, collection: collectionName, filename: result.filename })
+          }
         } catch (error) {
           failed.push({ filename: file.originalFilename || '', error: (error as Error).message })
         }

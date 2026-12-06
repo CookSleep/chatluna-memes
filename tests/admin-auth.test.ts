@@ -44,13 +44,15 @@ async function fixture() {
     console: { addEntry: vi.fn(), addListener: (name: string, callback: any, options: any) => { listeners[name] = { callback, options } } },
   }
   const service: any = {
-    ready: Promise.resolve(), annotator: null,
+    ready: Promise.resolve(), annotator: null, autoAnnotate: false,
     createCollection: vi.fn(async () => true), deleteCollection: vi.fn(async () => true),
-    addLocalImageBuffer: vi.fn(async () => ({ id: 'image', filename: 'a.png' })),
+    addLocalImageBuffer: vi.fn(async () => ({ id: 'image', filename: 'a.png', created: true })),
     getLocalImageBuffer: vi.fn(async () => ({ buffer: Buffer.from('image'), mime: 'image/png' })),
     getStagedImageBuffer: vi.fn(async () => ({ buffer: Buffer.from('staged'), mime: 'image/png' })),
+    buildRouteInventory: vi.fn(async () => '- cat\n  http://127.0.0.1/chatluna-memes/cat'),
+    queueAnnotation: vi.fn(async () => ({ success: 0, fail: 0, skipped: 0, cancelled: 0 })),
   }
-  const config: any = { backendPath: '/chatluna-memes' }
+  const config: any = { backendPath: '/chatluna-memes', injectVariablesPrompt: 'PROMPT:{chatluna_memes_list}' }
   applyConsole(ctx, config, { update: async () => ({ ok: true }) } as any, service)
   applyServer(ctx, config, service)
   const app = new Koa()
@@ -136,5 +138,43 @@ describe('管理权限边界', () => {
     })
     expect(invalid.status).toBe(415)
     expect(f.service.addLocalImageBuffer).toHaveBeenCalledTimes(1)
+  })
+  it('/api/homepage-data 启用 auth 时拒绝匿名访问，有效凭据与关闭 auth 时正常返回', async () => {
+    const f = await fixture()
+    const anonymous = await f.request('/chatluna-memes/api/homepage-data')
+    expect(anonymous.status).toBe(401)
+    expect(f.service.buildRouteInventory).not.toHaveBeenCalled()
+
+    const authed = await f.request('/chatluna-memes/api/homepage-data', {
+      headers: { Authorization: `Bearer ${f.token.token}` },
+    })
+    expect(authed.status).toBe(200)
+    expect(await authed.json()).toMatchObject({
+      llmPrompt: expect.stringContaining('PROMPT:'),
+      routeInventory: expect.stringContaining('- cat'),
+    })
+
+    f.setAuth(false)
+    const noAuth = await f.request('/chatluna-memes/api/homepage-data')
+    expect(noAuth.status).toBe(200)
+  })
+  it('HTTP 上传仅对 created 为 true 的新建图片入队 AI 标注', async () => {
+    const f = await fixture()
+    f.service.autoAnnotate = true
+    f.service.addLocalImageBuffer
+      .mockResolvedValueOnce({ id: 'new-1', filename: 'new.png', created: true })
+      .mockResolvedValueOnce({ id: 'dup-1', filename: 'dup.png', created: false })
+    const headers = { Authorization: `Bearer ${f.token.token}` }
+    const form = new FormData()
+    form.append('images', new Blob(['image-1']), 'new.png')
+    form.append('images', new Blob(['image-2']), 'dup.png')
+
+    const upload = await f.request('/chatluna-memes/api/admin/collections/a/images', { method: 'POST', headers, body: form })
+    expect(upload.status).toBe(200)
+    expect(await upload.json()).toMatchObject({ ok: true, uploaded: ['new.png', 'dup.png'] })
+    expect(f.service.queueAnnotation).toHaveBeenCalledTimes(1)
+    expect(f.service.queueAnnotation).toHaveBeenCalledWith([
+      { id: 'new-1', collection: 'a', filename: 'new.png' },
+    ])
   })
 })
