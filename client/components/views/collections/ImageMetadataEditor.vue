@@ -12,7 +12,7 @@
 
       <div class="cm-editor">
         <div class="cm-editor-preview">
-          <img :src="editorImageUrl" alt="" />
+          <img :src="tagEditorImageUrl" alt="" />
         </div>
 
         <div class="cm-editor-fields">
@@ -80,20 +80,55 @@
 <script lang="ts">
 import Icon from '../../shared/Icon.vue'
 import ModalShell from '../../shared/ModalShell.vue'
-import { computed, defineComponent } from 'vue'
+import { defineComponent } from 'vue'
 import { useDashboardContext } from '../../../composables/dashboardContext'
+import { tagHue } from '../../../utils/format'
 
 export default defineComponent({
   name: 'ImageMetadataEditor',
   components: { ModalShell, Icon },
   setup() {
-    const ctx = useDashboardContext()
-    const editorImageUrl = computed(() => {
-      if (!ctx.tagEditorCollection.value || !ctx.tagEditorImage.value) return ''
-      const item = ctx.galleryItems.value.find((entry) => entry.type === 'local' && entry.value === ctx.tagEditorImage.value)
-      return item?.src || ''
-    })
-    return { ...ctx, editorImageUrl }
+    const {
+      tagEditorVisible,
+      tagEditorImage,
+      tagEditorImageUrl,
+      tagEditorTags,
+      tagEditorAliases,
+      tagEditorInput,
+      aliasEditorInput,
+      tagEditorSaving,
+      aiAnnotating,
+      aiFilled,
+      tagEditorDirty,
+      closeTagEditor,
+      saveTagEditor,
+      triggerAIAnnotation,
+      addTagFromEditor,
+      removeTagFromEditor,
+      addAliasFromEditor,
+      removeAliasFromEditor,
+    } = useDashboardContext()
+    return {
+      tagEditorVisible,
+      tagEditorImage,
+      tagEditorImageUrl,
+      tagEditorTags,
+      tagEditorAliases,
+      tagEditorInput,
+      aliasEditorInput,
+      tagEditorSaving,
+      aiAnnotating,
+      aiFilled,
+      tagEditorDirty,
+      closeTagEditor,
+      saveTagEditor,
+      triggerAIAnnotation,
+      addTagFromEditor,
+      removeTagFromEditor,
+      addAliasFromEditor,
+      removeAliasFromEditor,
+      tagHue,
+    }
   },
 })
 </script>

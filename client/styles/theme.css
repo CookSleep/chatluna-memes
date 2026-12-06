@@ -1,0 +1,86 @@
+/*
+ * Koishi Console / Element Plus 宿主主题映射。
+ * 与业务样式 dashboard.css 分离，便于多宿主只替换本文件。
+ */
+
+.cm-theme {
+  --cm-bg: var(--k-side-bg, #f9f9fa);
+  --cm-surface: var(--k-card-bg, #fff);
+  --cm-surface-2: var(--bg1, #f9f9fa);
+  --cm-sunken: var(--bg2, #f0f0f2);
+  --cm-hover: var(--bg2, #f0f0f2);
+  --cm-border: var(--k-color-divider, #e0e4e8);
+  --cm-border-strong: var(--k-color-border, #c8c9cc);
+  --cm-text: var(--k-text-dark, #28282c);
+  --cm-text-2: var(--k-text-normal, rgba(40, 40, 44, .7));
+  --cm-text-3: var(--k-text-light, rgba(40, 40, 44, .4));
+  --cm-primary: var(--k-color-primary, #409eff);
+  --cm-primary-hover: var(--k-color-primary-shade, #3a8ee5);
+  --cm-primary-soft: var(--k-color-primary-fade, rgba(64, 158, 255, .1));
+  --cm-on-primary: #fff;
+  --cm-danger: var(--k-color-danger, #f56c6c);
+  --cm-danger-soft: var(--k-color-danger-fade, rgba(245, 108, 108, .1));
+  --cm-success: var(--k-color-success, #67c23a);
+  --cm-success-soft: var(--k-color-success-fade, rgba(103, 194, 58, .1));
+  --cm-warning: var(--k-color-warning, #e49400);
+  --cm-warning-soft: var(--k-color-warning-fade, rgba(228, 148, 0, .1));
+  --cm-overlay: rgba(15, 15, 20, .36);
+  --cm-shadow-sm: 0 1px 2px rgba(0, 0, 0, .04);
+  --cm-shadow: 0 1px 2px rgba(0, 0, 0, .04), 0 6px 20px -10px rgba(0, 0, 0, .12);
+  --cm-shadow-lg: 0 12px 40px -12px rgba(0, 0, 0, .25), 0 0 0 1px var(--cm-border);
+  --cm-checker: #f4f5f7;
+  --cm-checker-2: #e9ebee;
+  --cm-scroll-thumb: rgba(0, 0, 0, .18);
+  --cm-scroll-thumb-hover: rgba(0, 0, 0, .3);
+  --cm-tag-l: 42%;
+  --cm-tag-bg-l: 95%;
+  --cm-bar-bg: var(--cm-surface);
+  --cm-bar-fg: var(--cm-text);
+  --cm-bar-muted: var(--cm-text-2);
+  --cm-bar-hover: var(--cm-hover);
+  --cm-bar-danger: var(--cm-danger);
+  --cm-radius: 10px;
+  --cm-radius-sm: 7px;
+  --cm-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+
+  color: var(--cm-text);
+  color-scheme: light;
+}
+
+html.dark .cm-theme {
+  --cm-surface: var(--bg2, #252529);
+  --cm-surface-2: #2a2a2f;
+  --cm-sunken: var(--bg1, #1e1e20);
+  --cm-bg: var(--bg1, #1e1e20);
+  --cm-hover: var(--bg3, #313136);
+  --cm-border: rgba(255, 255, 255, .08);
+  --cm-border-strong: rgba(255, 255, 255, .16);
+  --cm-overlay: rgba(0, 0, 0, .55);
+  --cm-shadow-sm: none;
+  --cm-shadow: none;
+  --cm-shadow-lg: 0 16px 48px -12px rgba(0, 0, 0, .6), 0 0 0 1px var(--cm-border-strong);
+  --cm-checker: #222226;
+  --cm-checker-2: #27272c;
+  --cm-scroll-thumb: rgba(255, 255, 255, .16);
+  --cm-scroll-thumb-hover: rgba(255, 255, 255, .28);
+  --cm-tag-l: 74%;
+  --cm-tag-bg-l: 22%;
+  color-scheme: dark;
+}
+
+/* Koishi <k-layout> 与 Element Plus 宿主样式覆写 */
+.layout-main.cm-page {
+  background: var(--cm-bg);
+  display: flex;
+  flex-direction: column;
+}
+.cm-theme .el-scrollbar__thumb { background-color: var(--cm-scroll-thumb); opacity: 1; }
+.cm-theme .el-scrollbar__thumb:hover { background-color: var(--cm-scroll-thumb-hover); }
+.cm-theme .el-select__wrapper {
+  min-height: 34px;
+  border-radius: var(--cm-radius-sm);
+  background: var(--cm-surface);
+  box-shadow: 0 0 0 1px var(--cm-border-strong) inset;
+}
+.cm-theme .el-select__wrapper.is-focused { box-shadow: 0 0 0 1px var(--cm-primary) inset, 0 0 0 3px var(--cm-primary-soft); }
+.cm-theme .el-select__placeholder { color: var(--cm-text); }

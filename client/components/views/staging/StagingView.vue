@@ -131,6 +131,7 @@ import StagedCard from './StagedCard.vue'
 import Icon from '../../shared/Icon.vue'
 import SelectionBar from '../../shared/SelectionBar.vue'
 import { useDashboardContext } from '../../../composables/dashboardContext'
+import { formatDate, formatPercent, formatSize, humanizeSource } from '../../../utils/format'
 import { useSelectionShortcuts, type ClickModifiers } from '../../../utils/selection'
 import type { ConsoleStagedImageInfo } from '../../../../src/console-rpc'
 
@@ -138,38 +139,96 @@ export default defineComponent({
   name: 'StagingView',
   components: { StagedCard, Icon, SelectionBar },
   setup() {
-    const ctx = useDashboardContext()
-    const autoCollect = computed(() => ctx.settings.value?.autoCollect)
+    const {
+      settings,
+      stagedImages,
+      stagingSearch,
+      stagingBusyId,
+      stagingViewMode,
+      similarLoading,
+      similarMessage,
+      selectedStagedIds,
+      filteredStagedImages,
+      filteredSimilarGroups,
+      areAllCurrentPageStagedSelected,
+      isStagedSelected,
+      getStagedSelectionIndex,
+      getSimilarBadge,
+      getStagedImageUrl,
+      handleStagedClick,
+      selectAllStaged,
+      toggleSelectAllStaged,
+      clearSelectedStaged,
+      refreshStagedImages,
+      confirmDeleteAllStagedImages,
+      setStagingViewMode,
+      promoteStagedImage,
+      deleteStagedImage,
+      batchPromoteStagedImages,
+      batchDeleteStagedImages,
+      selectGroup,
+      keepOneInGroup,
+      openConfig,
+      openImage,
+    } = useDashboardContext()
+    const autoCollect = computed(() => settings.value?.autoCollect)
 
     function cardProps(item: ConsoleStagedImageInfo) {
       return {
         item,
-        src: ctx.getStagedImageUrl(item.id),
-        selected: ctx.isStagedSelected(item.id),
-        selecting: ctx.selectedStagedIds.value.size > 0,
-        index: ctx.getStagedSelectionIndex(item.id),
-        busy: ctx.stagingBusyId.value === item.id,
-        badge: ctx.getSimilarBadge(item.id),
-        source: ctx.humanizeSource(item.source),
-        size: ctx.formatSize(item.size),
-        date: ctx.formatDate(item.createdAt),
+        src: getStagedImageUrl(item.id),
+        selected: isStagedSelected(item.id),
+        selecting: selectedStagedIds.value.size > 0,
+        index: getStagedSelectionIndex(item.id),
+        busy: stagingBusyId.value === item.id,
+        badge: getSimilarBadge(item.id),
+        source: humanizeSource(item.source),
+        size: formatSize(item.size),
+        date: formatDate(item.createdAt),
       }
     }
 
     function onPick(item: ConsoleStagedImageInfo, list: ConsoleStagedImageInfo[], event: ClickModifiers) {
-      ctx.handleStagedClick(item, list.map((entry) => entry.id), event, () => ctx.openImage(ctx.getStagedImageUrl(item.id)))
+      handleStagedClick(item, list.map((entry) => entry.id), event, () => openImage(getStagedImageUrl(item.id)))
     }
 
     useSelectionShortcuts({
-      selectAll: ctx.selectAllStaged,
+      selectAll: selectAllStaged,
       clear: () => {
-        if (!ctx.selectedStagedIds.value.size) return false
-        ctx.clearSelectedStaged()
+        if (!selectedStagedIds.value.size) return false
+        clearSelectedStaged()
         return true
       },
     })
 
-    return { ...ctx, autoCollect, cardProps, onPick }
+    return {
+      stagedImages,
+      stagingSearch,
+      stagingViewMode,
+      similarLoading,
+      similarMessage,
+      selectedStagedIds,
+      filteredStagedImages,
+      filteredSimilarGroups,
+      areAllCurrentPageStagedSelected,
+      isStagedSelected,
+      refreshStagedImages,
+      confirmDeleteAllStagedImages,
+      setStagingViewMode,
+      toggleSelectAllStaged,
+      clearSelectedStaged,
+      promoteStagedImage,
+      deleteStagedImage,
+      batchPromoteStagedImages,
+      batchDeleteStagedImages,
+      selectGroup,
+      keepOneInGroup,
+      openConfig,
+      formatPercent,
+      autoCollect,
+      cardProps,
+      onPick,
+    }
   },
 })
 </script>

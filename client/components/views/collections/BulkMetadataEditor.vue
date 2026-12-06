@@ -55,12 +55,45 @@ import Icon from '../../shared/Icon.vue'
 import ModalShell from '../../shared/ModalShell.vue'
 import { defineComponent } from 'vue'
 import { useDashboardContext } from '../../../composables/dashboardContext'
+import { tagHue } from '../../../utils/format'
 
 export default defineComponent({
   name: 'BulkMetadataEditor',
   components: { ModalShell, Icon },
   setup() {
-    return useDashboardContext()
+    const {
+      selectedLocalImages,
+      selectedLinks,
+      bulkTagEditorVisible,
+      bulkTagEditorTags,
+      bulkTagEditorAliases,
+      bulkTagEditorInput,
+      bulkAliasEditorInput,
+      bulkTagEditorSaving,
+      bulkTagOperationMode,
+      addTagToBulkEditor,
+      removeTagFromBulkEditor,
+      addAliasToBulkEditor,
+      removeAliasFromBulkEditor,
+      saveBulkTagEditor,
+    } = useDashboardContext()
+    return {
+      selectedLocalImages,
+      selectedLinks,
+      bulkTagEditorVisible,
+      bulkTagEditorTags,
+      bulkTagEditorAliases,
+      bulkTagEditorInput,
+      bulkAliasEditorInput,
+      bulkTagEditorSaving,
+      bulkTagOperationMode,
+      addTagToBulkEditor,
+      removeTagFromBulkEditor,
+      addAliasToBulkEditor,
+      removeAliasFromBulkEditor,
+      saveBulkTagEditor,
+      tagHue,
+    }
   },
 })
 </script>

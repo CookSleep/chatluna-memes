@@ -21,7 +21,8 @@ export default defineComponent({
   name: 'ChatLunaMemesToast',
   components: { Icon },
   setup() {
-    return useDashboardContext()
+    const { toast } = useDashboardContext()
+    return { toast }
   },
 })
 </script>

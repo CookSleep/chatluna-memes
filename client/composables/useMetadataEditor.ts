@@ -9,12 +9,13 @@ interface MetadataEditorDeps {
   currentCollection: Ref<CollectionInfo | null>
   selectedImages: ComputedRef<string[]>
   selectedImageSet: Ref<Set<string>>
+  getLocalImageApiUrl: (collection: string, filename: string) => string
   showToast: ShowToast
   confirmDialog: (options: Omit<DialogOptions, 'input' | 'choices'>) => Promise<boolean>
 }
 
 /** 单张与批量的标签、别名编辑，以及当前页图片的标注缓存。 */
-export function useMetadataEditor({ currentCollection, selectedImages, selectedImageSet, showToast, confirmDialog }: MetadataEditorDeps) {
+export function useMetadataEditor({ currentCollection, selectedImages, selectedImageSet, getLocalImageApiUrl, showToast, confirmDialog }: MetadataEditorDeps) {
   // 单张编辑
   const tagEditorVisible = ref(false)
   const tagEditorImage = ref('')
@@ -30,6 +31,10 @@ export function useMetadataEditor({ currentCollection, selectedImages, selectedI
   // 打开时的标注，用来判断有没有未保存的修改。
   const tagEditorOriginal = ref({ tags: [] as string[], aliases: [] as string[] })
   const aiFilled = ref(false)
+  const tagEditorImageUrl = computed(() => {
+    if (!tagEditorCollection.value || !tagEditorImage.value) return ''
+    return getLocalImageApiUrl(tagEditorCollection.value, tagEditorImage.value)
+  })
   const tagEditorDirty = computed(() => {
     const { tags, aliases } = tagEditorOriginal.value
     return tagEditorTags.value.join('\n') !== tags.join('\n')
@@ -117,6 +122,14 @@ export function useMetadataEditor({ currentCollection, selectedImages, selectedI
 
   function getImageCacheKey(collection: string, filename: string): string {
     return `${collection}/${filename}`
+  }
+
+  function syncMetadataCache(collection: string, items: Array<{ filename: string; tags: string[]; aliases: string[] }>) {
+    for (const item of items) {
+      const key = getImageCacheKey(collection, item.filename)
+      imageTagsCache.value[key] = item.tags
+      imageAliasesCache.value[key] = item.aliases
+    }
   }
 
   function getImageTags(filename: string): string[] {
@@ -239,9 +252,9 @@ export function useMetadataEditor({ currentCollection, selectedImages, selectedI
   }
 
   return {
-    tagEditorVisible, tagEditorImage, tagEditorCollection, tagEditorTags, tagEditorAliases,
+    tagEditorVisible, tagEditorImage, tagEditorCollection, tagEditorImageUrl, tagEditorTags, tagEditorAliases,
     tagEditorInput, aliasEditorInput, tagEditorSaving, aiAnnotating, aiFilled, tagEditorDirty,
-    imageTagsCache, imageAliasesCache, getImageCacheKey, getImageTags,
+    imageTagsCache, imageAliasesCache, getImageCacheKey, syncMetadataCache, getImageTags,
     openTagEditor, closeTagEditor, saveTagEditor, triggerAIAnnotation,
     addTagFromEditor, removeTagFromEditor, addAliasFromEditor, removeAliasFromEditor,
     bulkTagEditorVisible, bulkTagEditorTags, bulkTagEditorAliases, bulkTagEditorInput,

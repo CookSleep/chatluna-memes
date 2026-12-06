@@ -107,6 +107,7 @@
 <script lang="ts">
 import { defineComponent } from 'vue'
 import { useDashboardContext } from '../../../composables/dashboardContext'
+import { formatDate } from '../../../utils/format'
 import Icon from '../../shared/Icon.vue'
 import ModalShell from '../../shared/ModalShell.vue'
 import ImageMetadataEditor from './ImageMetadataEditor.vue'
@@ -123,7 +124,56 @@ export default defineComponent({
     ImageGallery,
   },
   setup() {
-    return useDashboardContext()
+    const {
+      currentCollection,
+      currentCollectionCoverUrl,
+      currentCollectionApiUrl,
+      uploadProgress,
+      fileInput,
+      dragOver,
+      showImportLinks,
+      externalLinksText,
+      apiPreviewUrl,
+      apiPreviewLoading,
+      exitCollectionDetail,
+      refreshCollectionResources,
+      triggerFileInput,
+      onFileSelected,
+      onDrop,
+      confirmDeleteCollection,
+      openCollectionEditor,
+      copyToClipboard,
+      testCurrentCollectionApi,
+      onApiPreviewLoad,
+      onApiPreviewError,
+      addExternalLinks,
+    } = useDashboardContext()
+
+    return {
+      currentCollection,
+      currentCollectionCoverUrl,
+      currentCollectionApiUrl,
+      uploadProgress,
+      fileInput,
+      dragOver,
+      showImportLinks,
+      externalLinksText,
+      apiPreviewUrl,
+      apiPreviewLoading,
+      exitCollectionDetail,
+      refreshCollectionResources,
+      triggerFileInput,
+      onFileSelected,
+      onDrop,
+      confirmDeleteCollection,
+      openCollectionEditor,
+      copyToClipboard,
+      testCurrentCollectionApi,
+      onApiPreviewLoad,
+      onApiPreviewError,
+      addExternalLinks,
+      formatDate,
+    }
   },
 })
 </script>

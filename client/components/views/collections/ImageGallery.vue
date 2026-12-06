@@ -17,14 +17,8 @@
         <input v-model="gallerySearch" placeholder="搜索文件名、标签或别名" />
       </label>
       <div class="cm-toolbar-end">
-        <el-select v-model="galleryFilter" class="cm-select is-narrow" aria-label="筛选">
-          <el-option value="all" label="全部图片" />
-          <el-option value="selected" label="只看已选" />
-        </el-select>
-        <el-select v-model="gallerySort" class="cm-select is-narrow" aria-label="排序">
-          <el-option value="name" label="文件名 A→Z" />
-          <el-option value="nameDesc" label="文件名 Z→A" />
-        </el-select>
+        <SelectField v-model="galleryFilter" :options="galleryFilterOptions" label="筛选" class="is-narrow" />
+        <SelectField v-model="gallerySort" :options="gallerySortOptions" label="排序" class="is-narrow" />
         <div class="cm-segmented is-icon">
           <button type="button" :class="{ 'is-active': galleryViewMode === 'grid' }" title="网格" @click="galleryViewMode = 'grid'"><Icon name="grid" /></button>
           <button type="button" :class="{ 'is-active': galleryViewMode === 'list' }" title="列表" @click="galleryViewMode = 'list'"><Icon name="list" /></button>
@@ -117,31 +111,120 @@
 <script lang="ts">
 import { defineComponent, reactive, watch } from 'vue'
 import Icon from '../../shared/Icon.vue'
+import SelectField from '../../shared/SelectField.vue'
 import SelectionBar from '../../shared/SelectionBar.vue'
 import TagRow from '../../shared/TagRow.vue'
 import { useDashboardContext } from '../../../composables/dashboardContext'
+import { CROSS_ORIGIN_HINT, getImageExtension } from '../../../utils/format'
 import { useSelectionShortcuts } from '../../../utils/selection'
+
+const galleryFilterOptions = [
+  { value: 'all', label: '全部图片' },
+  { value: 'selected', label: '只看已选' },
+] as const
+
+const gallerySortOptions = [
+  { value: 'name', label: '文件名 A→Z' },
+  { value: 'nameDesc', label: '文件名 Z→A' },
+] as const
 
 export default defineComponent({
   name: 'ImageGallery',
-  components: { Icon, SelectionBar, TagRow },
+  components: { Icon, SelectField, SelectionBar, TagRow },
   setup() {
-    const ctx = useDashboardContext()
+    const {
+      collections,
+      currentCollection,
+      currentCollectionTotalCount,
+      currentGalleryTab,
+      gallerySearch,
+      galleryFilter,
+      gallerySort,
+      galleryViewMode,
+      galleryItems,
+      galleryRefreshTick,
+      currentPage,
+      totalPages,
+      selectedImages,
+      selectedLocalImages,
+      areAllCurrentPageImagesSelected,
+      activeCardMenu,
+      isImageSelected,
+      getImageSelectionIndex,
+      getImageTags,
+      handleGalleryItemClick,
+      toggleCardMenu,
+      closeCardMenu,
+      toggleImageSelection,
+      clearSelectedImages,
+      toggleSelectCurrentPage,
+      selectAllCurrentPageImages,
+      triggerFileInput,
+      openTagEditor,
+      openBulkTagEditor,
+      moveImage,
+      moveSelectedImages,
+      openImage,
+      confirmDeleteImage,
+      deleteSelectedImages,
+      copyToClipboard,
+      deleteExternalLink,
+    } = useDashboardContext()
     const brokenImages = reactive(new Set<string>())
-    watch(() => ctx.galleryRefreshTick.value, () => brokenImages.clear())
+    watch(() => galleryRefreshTick.value, () => brokenImages.clear())
     useSelectionShortcuts({
-      selectAll: ctx.selectAllCurrentPageImages,
+      selectAll: selectAllCurrentPageImages,
       clear: () => {
-        if (ctx.activeCardMenu.value) {
-          ctx.closeCardMenu()
+        if (activeCardMenu.value) {
+          closeCardMenu()
           return true
         }
-        if (!ctx.selectedImages.value.length) return false
-        ctx.clearSelectedImages()
+        if (!selectedImages.value.length) return false
+        clearSelectedImages()
         return true
       },
     })
-    return { ...ctx, brokenImages }
+    return {
+      collections,
+      currentCollection,
+      currentCollectionTotalCount,
+      currentGalleryTab,
+      gallerySearch,
+      galleryFilter,
+      gallerySort,
+      galleryViewMode,
+      galleryItems,
+      currentPage,
+      totalPages,
+      selectedImages,
+      selectedLocalImages,
+      areAllCurrentPageImagesSelected,
+      activeCardMenu,
+      isImageSelected,
+      getImageSelectionIndex,
+      getImageTags,
+      handleGalleryItemClick,
+      toggleCardMenu,
+      closeCardMenu,
+      toggleImageSelection,
+      clearSelectedImages,
+      toggleSelectCurrentPage,
+      triggerFileInput,
+      openTagEditor,
+      openBulkTagEditor,
+      moveImage,
+      moveSelectedImages,
+      openImage,
+      confirmDeleteImage,
+      deleteSelectedImages,
+      copyToClipboard,
+      deleteExternalLink,
+      brokenImages,
+      galleryFilterOptions,
+      gallerySortOptions,
+      crossOriginHint: CROSS_ORIGIN_HINT,
+      getImageExtension,
+    }
   },
 })
 </script>
