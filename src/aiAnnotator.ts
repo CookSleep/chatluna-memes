@@ -1,7 +1,7 @@
 import type { Context } from 'cordis'
 import type { Model } from '@chatluna/ai-runtime'
 import { MAX_RETRY_DELAY, type Settings } from './settings'
-import { loadOptionalSharp, loadPhoton } from './service'
+import { loadOptionalSharp, loadPhoton } from './image-fingerprint'
 import { AIUsageTracker } from './aiUsageTracker'
 import {
   MAX_ALIASES_COUNT,

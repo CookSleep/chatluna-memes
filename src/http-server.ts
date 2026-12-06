@@ -3,7 +3,6 @@ import path from 'path'
 import type { Context } from 'cordis'
 import type { Response } from '@cordisjs/plugin-server'
 import type {} from '@chatluna/ui-server'
-import { tmpdir } from 'node:os'
 import { Readable } from 'node:stream'
 import type { IncomingMessage } from 'node:http'
 import type { Settings } from './settings'
@@ -18,6 +17,7 @@ import { getLocalBaseUrl, managementPageUrl, toAbsoluteBaseUrl } from './urls'
 import formidable from 'formidable'
 import { authorizeAdmin } from './admin-auth'
 import { MAX_IMAGE_BYTES, MAX_UPLOAD_FILES, MAX_UPLOAD_TOTAL_BYTES } from './constants'
+import { getStorageRoot } from './storage'
 
 async function applyDynamicForward(
   ctx: Context,
@@ -81,7 +81,8 @@ export function applyServer(ctx: Context, config: Settings, service: ChatLunaMem
   const basePath = config.backendPath
   ctx.inject(['chatluna_webui'], (uiCtx) => { uiCtx.chatluna_webui.exclude(basePath) })
 
-  server.get(`${basePath}/api/homepage-data`, async (_req, res) => {
+  server.get(`${basePath}/api/homepage-data`, async (req, res) => {
+    if (!authorizeAdmin(ctx, req, res)) return
     await service.ready
     const inventory = await service.buildRouteInventory(`${toAbsoluteBaseUrl(ctx, config)}${basePath}`)
     res.json({ llmPrompt: renderInjectPrompt(config, inventory, toAbsoluteBaseUrl(ctx, config)), routeInventory: inventory })
@@ -116,7 +117,9 @@ export function applyServer(ctx: Context, config: Settings, service: ChatLunaMem
       res.json({ error: 'multipart/form-data is required' })
       return
     }
-    const tempDir = await fs.mkdtemp(path.join(tmpdir(), 'chatluna-memes-upload-'))
+    const storageRoot = getStorageRoot(ctx.baseUrl)
+    await fs.mkdir(storageRoot, { recursive: true })
+    const tempDir = await fs.mkdtemp(path.join(storageRoot, '.temp_upload-'))
     const form = formidable({
       uploadDir: tempDir, keepExtensions: true, multiples: true,
       maxFileSize: MAX_IMAGE_BYTES, maxFiles: MAX_UPLOAD_FILES,
@@ -139,7 +142,9 @@ export function applyServer(ctx: Context, config: Settings, service: ChatLunaMem
           const buffer = await fs.readFile(file.filepath)
           const result = await service.addLocalImageBuffer(collectionName, buffer, file.originalFilename || undefined)
           uploaded.push(result.filename)
-          rowsToAnnotate.push({ id: result.id, collection: collectionName, filename: result.filename })
+          if (result.created) {
+            rowsToAnnotate.push({ id: result.id, collection: collectionName, filename: result.filename })
+          }
         } catch (error) {
           failed.push({ filename: file.originalFilename || '', error: (error as Error).message })
         }

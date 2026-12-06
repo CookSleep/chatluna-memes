@@ -281,24 +281,17 @@ export async function findByQuery(
   const rawQuery = query.trim()
   if (!rawQuery) return null
 
-  let images: CachedImage[]
-  let invertedIndex: InvertedIndex | null = null
+  const cache = await getImageSearchCache(ctx)
+  if (!cache.images.length) return null
 
+  let ranked: RankedImage[]
   if (collectionName) {
-    images = (await ctx.database.get('chatluna_memes_images', { collection: collectionName })).map(toCachedImage)
-    // 单个表情包通常不大，超过阈值才临时建索引。
-    if (images.length > SEARCH_INVERTED_INDEX_THRESHOLD) {
-      invertedIndex = buildInvertedIndex(images)
-    }
+    ranked = cache.index
+      ? rankImagesByQuery(cache.images, rawQuery, cache.index).filter((item) => item.image.collection === collectionName)
+      : rankImagesByQuery(cache.images.filter((item) => item.row.collection === collectionName), rawQuery)
   } else {
-    const cache = await getImageSearchCache(ctx)
-    images = cache.images
-    invertedIndex = cache.index
+    ranked = rankImagesByQuery(cache.images, rawQuery, cache.index)
   }
-
-  if (!images.length) return null
-
-  const ranked = rankImagesByQuery(images, rawQuery, invertedIndex)
   const qualified = ranked.filter((item) => item.score >= SEARCH_SCORE_THRESHOLD)
   if (!qualified.length) return null
 

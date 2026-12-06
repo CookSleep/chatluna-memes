@@ -1,4 +1,4 @@
-import { cloneSettings, DEFAULT_SETTINGS, type Settings } from './settings'
+import { cloneSettings, type Settings } from './settings'
 import {
   type ChatLunaMemesService,
 } from './service'
@@ -64,19 +64,20 @@ export function applyConsole(ctx: Context, config: Settings, store: SettingsStor
         collections: detailedCollections.filter(Boolean),
         stagedImages,
         settings: {
-          injectVariables: !!config.injectVariables,
+          injectVariables: config.injectVariables,
           annotatorReady: !!service.annotator,
           autoAnnotate: config.autoAnnotate,
-          stagingRetentionDays: config.stagingRetentionDays || 0,
+          stagingRetentionDays: config.stagingRetentionDays,
           autoCollect: {
-            enabled: !!config.autoCollect,
+            enabled: config.autoCollect,
+            scope: config.autoCollectScope,
             filterMode: config.autoCollectFilterMode,
             sessionListCount: config.autoCollectSessionList.length,
-            windowMinutes: Math.max(1, config.emojiFrequencyWindowMinutes || DEFAULT_SETTINGS.emojiFrequencyWindowMinutes),
-            threshold: Math.max(1, config.emojiFrequencyThreshold || DEFAULT_SETTINGS.emojiFrequencyThreshold),
-            minSizeKB: Math.max(0, config.minEmojiSize ?? DEFAULT_SETTINGS.minEmojiSize),
-            maxSizeMB: Math.max(1, config.maxEmojiSize || DEFAULT_SETTINGS.maxEmojiSize),
-            dailyLimit: Math.max(1, config.groupAutoCollectLimit || DEFAULT_SETTINGS.groupAutoCollectLimit),
+            windowMinutes: config.emojiFrequencyWindowMinutes,
+            threshold: config.emojiFrequencyThreshold,
+            minSizeKB: config.minEmojiSize,
+            maxSizeMB: config.maxEmojiSize,
+            dailyLimit: config.groupAutoCollectLimit,
           },
         },
       }
