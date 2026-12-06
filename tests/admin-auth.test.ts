@@ -5,7 +5,7 @@ import path from 'path'
 import os from 'os'
 import { applyConsole } from '../src/console-handlers'
 import { applyServer } from '../src/http-server'
-import { isAdminToken } from '../src/admin-auth'
+import { ADMIN_AUTHORITY, isAdminToken } from '../src/admin-auth'
 
 vi.mock('koishi', async () => {
   const { createRequire } = await import('node:module')
@@ -22,7 +22,7 @@ afterEach(async () => { for (const operation of cleanup.splice(0)) await operati
 async function fixture() {
   const baseDir = await fs.mkdtemp(path.join(os.tmpdir(), 'chatluna-memes-auth-'))
   cleanup.push(() => fs.rm(baseDir, { recursive: true, force: true }))
-  const user = { authority: 1 }
+  const user = { authority: ADMIN_AUTHORITY }
   const token = { id: 7, token: 'test-session-token', expiredAt: Date.now() + 60_000 }
   let authEnabled = true
   let revoked = false
@@ -70,7 +70,7 @@ describe('管理权限边界', () => {
     const { listeners, service } = await fixture()
     expect(Object.keys(listeners).length).toBeGreaterThan(20)
     for (const listener of Object.values(listeners)) {
-      expect(listener.options.authority).toBe(1)
+      expect(listener.options.authority).toBe(ADMIN_AUTHORITY)
       await expect(listener.callback.call({}, 'collection')).rejects.toThrow('请登录有管理权限的 Console 账号')
     }
     expect(service.createCollection).not.toHaveBeenCalled()
@@ -83,12 +83,14 @@ describe('管理权限边界', () => {
     expect(image.status).toBe(200)
     expect(await image.text()).toBe('staged')
   })
-  it.each(['expired', 'revoked', 'low-authority', 'invalid-expiry', 'wrong-token'])('拒绝 %s 的 HTTP 和 RPC 请求', async (mode) => {
+  it.each(['expired', 'revoked', 'zero-authority', 'normal-user', 'below-admin', 'invalid-expiry', 'wrong-token'])('拒绝 %s 的 HTTP 和 RPC 请求', async (mode) => {
     const f = await fixture()
     if (mode === 'expired') f.token.expiredAt = Date.now() - 1
     if (mode === 'invalid-expiry') f.token.expiredAt = NaN
     if (mode === 'revoked') f.revoke()
-    if (mode === 'low-authority') f.user.authority = 0
+    if (mode === 'zero-authority') f.user.authority = 0
+    if (mode === 'normal-user') f.user.authority = 1
+    if (mode === 'below-admin') f.user.authority = ADMIN_AUTHORITY - 1
     if (mode === 'wrong-token') f.token.token = 'stored-token'
     const suppliedToken = mode === 'wrong-token' ? 'wrong-token' : f.token.token
     expect(await isAdminToken(f.ctx, suppliedToken)).toBe(false)

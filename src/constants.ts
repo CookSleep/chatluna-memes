@@ -48,3 +48,6 @@ export const DHASH_HEIGHT = 8
 export const IMAGE_DOWNLOAD_MAX_RETRIES = 3
 export const IMAGE_DOWNLOAD_TIMEOUT = 10000
 export const IMAGE_DOWNLOAD_RETRY_DELAY = 1000
+
+/** Koishi Console 管理员权限级别（与官方插件配置、插件市场一致，阻止普通平台登录用户访问）。 */
+export const ADMIN_AUTHORITY = 4

@@ -1,6 +1,7 @@
 import type { Context } from 'koishi'
+import { ADMIN_AUTHORITY } from './constants'
 
-export const ADMIN_AUTHORITY = 1
+export { ADMIN_AUTHORITY }
 
 /** 没有启用 auth 插件时 Console 本身不设登录，管理接口同样放行。 */
 export function isAuthEnabled(ctx: Context): boolean {

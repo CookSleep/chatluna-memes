@@ -1,5 +1,6 @@
 import { icons } from '@koishijs/client'
 import { h } from 'vue'
+import { ADMIN_AUTHORITY } from '../src/constants'
 import Dashboard from './Dashboard.vue'
 
 // 右下角卷起的表情包贴纸。
@@ -36,7 +37,7 @@ export default (ctx: any) => {
     path: '/chatluna-memes',
     icon: 'ChatLunaMemesEmoji',
     component: Dashboard,
-    authority: 1,
+    authority: ADMIN_AUTHORITY,
     order: 500,
   })
 }
