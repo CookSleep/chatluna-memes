@@ -42,12 +42,12 @@ export default defineComponent({
   name: 'CollectionInfoEditor',
   components: { ModalShell, Icon },
   setup() {
-    const ctx = useDashboardContext()
+    const { collectionEditor, collectionEditorNameError, saveCollectionEditor, getDisplayPath } = useDashboardContext()
     const renamed = computed(() => {
-      const name = ctx.collectionEditor.name.trim()
-      return !!name && name !== ctx.collectionEditor.original
+      const name = collectionEditor.name.trim()
+      return !!name && name !== collectionEditor.original
     })
-    return { ...ctx, renamed }
+    return { collectionEditor, collectionEditorNameError, saveCollectionEditor, getDisplayPath, renamed }
   },
 })
 </script>

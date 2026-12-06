@@ -155,19 +155,39 @@ import Icon from '../../shared/Icon.vue'
 import ModalShell from '../../shared/ModalShell.vue'
 import { defineComponent, reactive, ref } from 'vue'
 import { useDashboardContext } from '../../../composables/dashboardContext'
+import { CROSS_ORIGIN_HINT } from '../../../utils/format'
 
 export default defineComponent({
   name: 'EndpointsView',
   components: { ModalShell, Icon },
   setup() {
-    const ctx = useDashboardContext()
+    const {
+      backendPath,
+      endpoints,
+      showEndpointEditor,
+      editingEndpoint,
+      endpointForm,
+      endpointNameError,
+      endpointUrlError,
+      endpointTestKey,
+      endpointTestState,
+      openEndpointEditor,
+      closeEndpointEditor,
+      editEndpoint,
+      saveEndpoint,
+      deleteEndpoint,
+      testEndpointTarget,
+      getBaseRedirectUrl,
+      getDisplayPath,
+      copyToClipboard,
+    } = useDashboardContext()
     const brokenThumbs = ref(new Set<string>())
     const testImageSize = ref('')
 
     function onTestLoad(event: Event) {
       const img = event.target as HTMLImageElement
       testImageSize.value = img.naturalWidth ? `${img.naturalWidth} × ${img.naturalHeight}` : ''
-      ctx.endpointTestState.value = 'ok'
+      endpointTestState.value = 'ok'
     }
     const thumbNonce = reactive<Record<string, number>>({})
 
@@ -176,7 +196,7 @@ export default defineComponent({
       return url + (url.includes('?') ? '&' : '?') + '_ml=' + nonce
     }
     function thumbUrl(name: string) {
-      return withNonce(ctx.getBaseRedirectUrl(name), thumbNonce[name] || 0)
+      return withNonce(getBaseRedirectUrl(name), thumbNonce[name] || 0)
     }
     function markBroken(name: string) {
       brokenThumbs.value = new Set(brokenThumbs.value).add(name)
@@ -188,7 +208,34 @@ export default defineComponent({
       thumbNonce[name] = Date.now()
     }
 
-    return { ...ctx, brokenThumbs, thumbUrl, markBroken, reloadThumb, withNonce, testImageSize, onTestLoad }
+    return {
+      backendPath,
+      endpoints,
+      showEndpointEditor,
+      editingEndpoint,
+      endpointForm,
+      endpointNameError,
+      endpointUrlError,
+      endpointTestKey,
+      endpointTestState,
+      openEndpointEditor,
+      closeEndpointEditor,
+      editEndpoint,
+      saveEndpoint,
+      deleteEndpoint,
+      testEndpointTarget,
+      getBaseRedirectUrl,
+      getDisplayPath,
+      copyToClipboard,
+      crossOriginHint: CROSS_ORIGIN_HINT,
+      brokenThumbs,
+      thumbUrl,
+      markBroken,
+      reloadThumb,
+      withNonce,
+      testImageSize,
+      onTestLoad,
+    }
   },
 })
 </script>

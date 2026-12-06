@@ -17,10 +17,8 @@
         <input v-model="gallerySearch" placeholder="搜索文件名、标签或别名" />
       </label>
       <div class="cm-toolbar-end">
-        <NativeSelect v-model="galleryFilter" class="cm-select is-narrow" label="筛选"
-          :options="[{ value: 'all', label: '全部图片' }, { value: 'selected', label: '只看已选' }]" />
-        <NativeSelect v-model="gallerySort" class="cm-select is-narrow" label="排序"
-          :options="[{ value: 'name', label: '文件名 A→Z' }, { value: 'nameDesc', label: '文件名 Z→A' }]" />
+        <SelectField v-model="galleryFilter" :options="galleryFilterOptions" label="筛选" class="is-narrow" />
+        <SelectField v-model="gallerySort" :options="gallerySortOptions" label="排序" class="is-narrow" />
         <div class="cm-segmented is-icon">
           <button type="button" :class="{ 'is-active': galleryViewMode === 'grid' }" title="网格" @click="galleryViewMode = 'grid'"><Icon name="grid" /></button>
           <button type="button" :class="{ 'is-active': galleryViewMode === 'list' }" title="列表" @click="galleryViewMode = 'list'"><Icon name="list" /></button>
@@ -33,7 +31,7 @@
       <h3>这个表情包还是空的</h3>
       <p>点击这里选择图片，或者直接把图片拖进页面。</p>
     </div>
-    <div v-else-if="!filteredGalleryItems.length" class="cm-empty is-compact">
+    <div v-else-if="!galleryItems.length" class="cm-empty is-compact">
       <h3>没有匹配的图片</h3>
       <p>换个关键词或筛选条件试试。</p>
     </div>
@@ -41,7 +39,7 @@
     <template v-else>
       <div :class="['cm-image-grid', { 'is-list': galleryViewMode === 'list', 'is-selecting': selectedImages.length }]">
         <article
-          v-for="item in paginatedGalleryItems"
+          v-for="item in galleryItems"
           :key="item.id"
           class="cm-image-card"
           :class="{
@@ -111,33 +109,122 @@
   </section>
 </template>
 <script lang="ts">
-import { defineComponent, reactive } from 'vue'
-import NativeSelect from '../../shared/NativeSelect.vue'
+import { defineComponent, reactive, watch } from 'vue'
 import Icon from '../../shared/Icon.vue'
+import SelectField from '../../shared/SelectField.vue'
 import SelectionBar from '../../shared/SelectionBar.vue'
 import TagRow from '../../shared/TagRow.vue'
 import { useDashboardContext } from '../../../composables/dashboardContext'
+import { CROSS_ORIGIN_HINT, getImageExtension } from '../../../utils/format'
 import { useSelectionShortcuts } from '../../../utils/selection'
+
+const galleryFilterOptions = [
+  { value: 'all', label: '全部图片' },
+  { value: 'selected', label: '只看已选' },
+] as const
+
+const gallerySortOptions = [
+  { value: 'name', label: '文件名 A→Z' },
+  { value: 'nameDesc', label: '文件名 Z→A' },
+] as const
 
 export default defineComponent({
   name: 'ImageGallery',
-  components: { NativeSelect, Icon, SelectionBar, TagRow },
+  components: { Icon, SelectField, SelectionBar, TagRow },
   setup() {
-    const ctx = useDashboardContext()
+    const {
+      collections,
+      currentCollection,
+      currentCollectionTotalCount,
+      currentGalleryTab,
+      gallerySearch,
+      galleryFilter,
+      gallerySort,
+      galleryViewMode,
+      galleryItems,
+      galleryRefreshTick,
+      currentPage,
+      totalPages,
+      selectedImages,
+      selectedLocalImages,
+      areAllCurrentPageImagesSelected,
+      activeCardMenu,
+      isImageSelected,
+      getImageSelectionIndex,
+      getImageTags,
+      handleGalleryItemClick,
+      toggleCardMenu,
+      closeCardMenu,
+      toggleImageSelection,
+      clearSelectedImages,
+      toggleSelectCurrentPage,
+      selectAllCurrentPageImages,
+      triggerFileInput,
+      openTagEditor,
+      openBulkTagEditor,
+      moveImage,
+      moveSelectedImages,
+      openImage,
+      confirmDeleteImage,
+      deleteSelectedImages,
+      copyToClipboard,
+      deleteExternalLink,
+    } = useDashboardContext()
     const brokenImages = reactive(new Set<string>())
+    watch(() => galleryRefreshTick.value, () => brokenImages.clear())
     useSelectionShortcuts({
-      selectAll: ctx.selectAllCurrentPageImages,
+      selectAll: selectAllCurrentPageImages,
       clear: () => {
-        if (ctx.activeCardMenu.value) {
-          ctx.closeCardMenu()
+        if (activeCardMenu.value) {
+          closeCardMenu()
           return true
         }
-        if (!ctx.selectedImages.value.length) return false
-        ctx.clearSelectedImages()
+        if (!selectedImages.value.length) return false
+        clearSelectedImages()
         return true
       },
     })
-    return { ...ctx, brokenImages }
+    return {
+      collections,
+      currentCollection,
+      currentCollectionTotalCount,
+      currentGalleryTab,
+      gallerySearch,
+      galleryFilter,
+      gallerySort,
+      galleryViewMode,
+      galleryItems,
+      currentPage,
+      totalPages,
+      selectedImages,
+      selectedLocalImages,
+      areAllCurrentPageImagesSelected,
+      activeCardMenu,
+      isImageSelected,
+      getImageSelectionIndex,
+      getImageTags,
+      handleGalleryItemClick,
+      toggleCardMenu,
+      closeCardMenu,
+      toggleImageSelection,
+      clearSelectedImages,
+      toggleSelectCurrentPage,
+      triggerFileInput,
+      openTagEditor,
+      openBulkTagEditor,
+      moveImage,
+      moveSelectedImages,
+      openImage,
+      confirmDeleteImage,
+      deleteSelectedImages,
+      copyToClipboard,
+      deleteExternalLink,
+      brokenImages,
+      galleryFilterOptions,
+      gallerySortOptions,
+      crossOriginHint: CROSS_ORIGIN_HINT,
+      getImageExtension,
+    }
   },
 })
 </script>

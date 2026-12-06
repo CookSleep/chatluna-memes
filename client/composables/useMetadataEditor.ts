@@ -8,13 +8,14 @@ import type { ConsoleCollectionInfo as CollectionInfo } from '../../src/console-
 interface MetadataEditorDeps {
   currentCollection: Ref<CollectionInfo | null>
   selectedImages: ComputedRef<string[]>
-  selectedImageSet: Ref<Set<string>>
+  removeSelectedImages: (...ids: string[]) => void
+  getLocalImageApiUrl: (collection: string, filename: string) => string
   showToast: ShowToast
   confirmDialog: (options: Omit<DialogOptions, 'input' | 'choices'>) => Promise<boolean>
 }
 
 /** 单张与批量的标签、别名编辑，以及当前页图片的标注缓存。 */
-export function useMetadataEditor({ currentCollection, selectedImages, selectedImageSet, showToast, confirmDialog }: MetadataEditorDeps) {
+export function useMetadataEditor({ currentCollection, selectedImages, removeSelectedImages, getLocalImageApiUrl, showToast, confirmDialog }: MetadataEditorDeps) {
   // 单张编辑
   const tagEditorVisible = ref(false)
   const tagEditorImage = ref('')
@@ -30,6 +31,10 @@ export function useMetadataEditor({ currentCollection, selectedImages, selectedI
   // 打开时的标注，用来判断有没有未保存的修改。
   const tagEditorOriginal = ref({ tags: [] as string[], aliases: [] as string[] })
   const aiFilled = ref(false)
+  const tagEditorImageUrl = computed(() => {
+    if (!tagEditorCollection.value || !tagEditorImage.value) return ''
+    return getLocalImageApiUrl(tagEditorCollection.value, tagEditorImage.value)
+  })
   const tagEditorDirty = computed(() => {
     const { tags, aliases } = tagEditorOriginal.value
     return tagEditorTags.value.join('\n') !== tags.join('\n')
@@ -100,9 +105,10 @@ export function useMetadataEditor({ currentCollection, selectedImages, selectedI
         imageAliasesCache.value[key] = result.aliases || []
       })
       const failedNames = filenames.filter((_, index) => results[index].status === 'rejected')
-      // 只处理了本地图片，选中的外链保持选中。
-      if (currentCollection.value?.name === collectionName) {
-        selectedImageSet.value = new Set([...Array.from(selectedImageSet.value).filter((value) => !filenames.includes(value)), ...failedNames])
+      const succeededNames = filenames.filter((_, index) => results[index].status === 'fulfilled')
+      // 只处理了本地图片，选中的外链保持选中；通过 removeSelectedImages 同步维护多选锚点。
+      if (currentCollection.value?.name === collectionName && succeededNames.length) {
+        removeSelectedImages(...succeededNames)
       }
       showToast(`批量编辑完成：成功 ${filenames.length - failedNames.length} 张，失败 ${failedNames.length} 张`, failedNames.length ? 'error' : 'success')
       if (!failedNames.length) bulkTagEditorVisible.value = false
@@ -119,6 +125,14 @@ export function useMetadataEditor({ currentCollection, selectedImages, selectedI
     return `${collection}/${filename}`
   }
 
+  function syncMetadataCache(collection: string, items: Array<{ filename: string; tags: string[]; aliases: string[] }>) {
+    for (const item of items) {
+      const key = getImageCacheKey(collection, item.filename)
+      imageTagsCache.value[key] = item.tags
+      imageAliasesCache.value[key] = item.aliases
+    }
+  }
+
   function getImageTags(filename: string): string[] {
     if (!currentCollection.value) return []
     return imageTagsCache.value[getImageCacheKey(currentCollection.value.name, filename)] || []
@@ -126,28 +140,29 @@ export function useMetadataEditor({ currentCollection, selectedImages, selectedI
 
   async function openTagEditor(collection: string, filename: string) {
     const generation = ++tagEditorLoad
-    tagEditorCollection.value = collection
-    tagEditorImage.value = filename
-    tagEditorInput.value = ''
-    aliasEditorInput.value = ''
-    aiAnnotating.value = false
-    aiFilled.value = false
-    let tags: string[] = []
-    let aliases: string[] = []
     try {
       const result = await sendChatLunaMemes('chatluna-memes/getImageMetadata', collection, filename)
       if (generation !== tagEditorLoad) return
-      if (result?.ok) {
-        tags = result.tags || []
-        aliases = result.aliases || []
+      if (!result?.ok) {
+        showToast(result?.error || '读取图片标注失败', 'error')
+        return
       }
-    } catch {
+      const tags = result.tags || []
+      const aliases = result.aliases || []
+      tagEditorCollection.value = collection
+      tagEditorImage.value = filename
+      tagEditorInput.value = ''
+      aliasEditorInput.value = ''
+      aiAnnotating.value = false
+      aiFilled.value = false
+      tagEditorOriginal.value = { tags, aliases }
+      tagEditorTags.value = [...tags]
+      tagEditorAliases.value = [...aliases]
+      tagEditorVisible.value = true
+    } catch (err) {
       if (generation !== tagEditorLoad) return
+      showToast(err instanceof Error ? err.message : '读取图片标注失败', 'error')
     }
-    tagEditorOriginal.value = { tags, aliases }
-    tagEditorTags.value = [...tags]
-    tagEditorAliases.value = [...aliases]
-    tagEditorVisible.value = true
   }
 
   function addTagFromEditor() {
@@ -238,9 +253,9 @@ export function useMetadataEditor({ currentCollection, selectedImages, selectedI
   }
 
   return {
-    tagEditorVisible, tagEditorImage, tagEditorCollection, tagEditorTags, tagEditorAliases,
+    tagEditorVisible, tagEditorImage, tagEditorCollection, tagEditorImageUrl, tagEditorTags, tagEditorAliases,
     tagEditorInput, aliasEditorInput, tagEditorSaving, aiAnnotating, aiFilled, tagEditorDirty,
-    imageTagsCache, imageAliasesCache, getImageCacheKey, getImageTags,
+    imageTagsCache, imageAliasesCache, getImageCacheKey, syncMetadataCache, getImageTags,
     openTagEditor, closeTagEditor, saveTagEditor, triggerAIAnnotation,
     addTagFromEditor, removeTagFromEditor, addAliasFromEditor, removeAliasFromEditor,
     bulkTagEditorVisible, bulkTagEditorTags, bulkTagEditorAliases, bulkTagEditorInput,

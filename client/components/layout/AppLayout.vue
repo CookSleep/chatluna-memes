@@ -52,7 +52,8 @@ export default defineComponent({
     ConfigView,
   },
   setup() {
-    return useDashboardContext()
+    const { activeMenu, currentCollection, loading, initialized } = useDashboardContext()
+    return { activeMenu, currentCollection, loading, initialized }
   },
 })
 </script>
