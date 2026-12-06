@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import fs from 'fs/promises'
 import path from 'path'
 import { randomUUID } from 'crypto'
-import { withStorageLock } from './storage'
+import { getStorageRoot, withStorageLock } from './storage'
 import { migrateLegacySettings } from './migration'
 import { applySettingsPatch, cloneSettings, diffFromDefaults, resolveSettings, type Settings, type SettingsPatchResult } from './settings'
 
@@ -25,7 +25,7 @@ export class SettingsStore {
   readonly filename: string
 
   constructor(private ctx: Context, private migrateLegacy = true) {
-    this.filename = path.resolve(resolveFromBaseUrl(ctx.baseUrl, 'data/chatluna-memes/.settings.json'))
+    this.filename = path.join(getStorageRoot(ctx.baseUrl), '.settings.json')
     this.value = this.load()
   }
 

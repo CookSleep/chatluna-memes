@@ -1,13 +1,13 @@
 import type { Context } from 'cordis'
 import { h, type Session } from '@satorijs/core'
-import { DEFAULT_SETTINGS, isAutoCollectSessionAllowed, type Settings } from './settings'
+import { isAutoCollectSessionAllowed, type AutoCollectScope, type Settings } from './settings'
 import {
   FREQUENCY_TRACKER_CLEANUP_RATIO,
   MAX_FREQUENCY_TRACKER_SIZE,
 } from './constants'
 import { downloadImage } from './download'
 import { getExtFromMagicBytes } from './image-format'
-import { hashImageBuffer } from './service'
+import { hashImageBuffer, isDuplicateImageError } from './image-fingerprint'
 import { getDailyKey } from './utils'
 
 interface AutoCollectFrequencyRecord {
@@ -47,10 +47,10 @@ function isStickerImageElement(el: MessageElementLike): boolean {
 }
 
 /**
- * 仅提取消息中的表情包图片地址，跳过普通图片、系统内置小黄脸（face）和引用转发内容。
- * 兼容 OneBot 动画表情／商城表情、Discord 贴纸、Telegram 贴纸及通用 sticker 标记。
+ * 提取消息中可自动收集的图片地址，跳过内置表情（face）和引用转发内容。
+ * scope 为 'stickers' 时仅提取表情包图片，为 'all' 时提取所有图片。
  */
-export function getMessageStickerImages(elements: MessageElementLike[] = []): string[] {
+export function getCollectableImages(elements: MessageElementLike[] = [], scope: AutoCollectScope = 'stickers'): string[] {
   const urls: string[] = []
   const visit = (nodes: MessageElementLike[], insideSticker = false) => {
     for (const el of nodes) {
@@ -63,7 +63,7 @@ export function getMessageStickerImages(elements: MessageElementLike[] = []): st
         continue
       }
       if (el.type === 'img' || el.type === 'image') {
-        if (insideSticker || isStickerImageElement(el)) {
+        if (scope === 'all' || insideSticker || isStickerImageElement(el)) {
           const url = el.attrs?.url || el.attrs?.src
           if (url) urls.push(url)
         }
@@ -76,23 +76,28 @@ export function getMessageStickerImages(elements: MessageElementLike[] = []): st
   return urls
 }
 
+export function getMessageStickerImages(elements: MessageElementLike[] = []): string[] {
+  return getCollectableImages(elements, 'stickers')
+}
+
 function getSessionGroupId(session: Session): string {
   return session.guildId || session.channelId || ''
 }
 
-function hitDailyAutoCollectLimit(
+function reserveDailyAutoCollectLimit(
   groupId: string, limit: number,
   autoCollectDailyLimits: Map<string, AutoCollectDailyLimitRecord>
-): boolean {
+): AutoCollectDailyLimitRecord | null {
   const day = getDailyKey()
   const current = autoCollectDailyLimits.get(groupId)
   if (!current || current.day !== day) {
-    autoCollectDailyLimits.set(groupId, { day, count: 1 })
-    return false
+    const next = { day, count: 1 }
+    autoCollectDailyLimits.set(groupId, next)
+    return next
   }
-  if (current.count >= limit) return true
+  if (current.count >= limit) return null
   current.count++
-  return false
+  return current
 }
 
 function isDailyAutoCollectLimitReached(
@@ -169,12 +174,13 @@ export function applyAutoCollect(ctx: Context, config: Settings) {
   const autoCollectFrequencyTracker = new Map<string, AutoCollectFrequencyRecord>()
   const autoCollectDailyLimits = new Map<string, AutoCollectDailyLimitRecord>()
 
-  const windowMinutes = Math.max(1, config.emojiFrequencyWindowMinutes || DEFAULT_SETTINGS.emojiFrequencyWindowMinutes)
+  const windowMinutes = config.emojiFrequencyWindowMinutes
   const windowMs = windowMinutes * 60 * 1000
-  const threshold = Math.max(1, config.emojiFrequencyThreshold || DEFAULT_SETTINGS.emojiFrequencyThreshold)
-  const minBytes = Math.max(0, config.minEmojiSize ?? DEFAULT_SETTINGS.minEmojiSize) * 1024
-  const maxBytes = Math.max(1, config.maxEmojiSize || DEFAULT_SETTINGS.maxEmojiSize) * 1024 * 1024
-  const dailyLimit = Math.max(1, config.groupAutoCollectLimit || DEFAULT_SETTINGS.groupAutoCollectLimit)
+  const threshold = config.emojiFrequencyThreshold
+  const minBytes = config.minEmojiSize * 1024
+  const maxBytes = config.maxEmojiSize * 1024 * 1024
+  const dailyLimit = config.groupAutoCollectLimit
+  const scope = config.autoCollectScope
   const filterMode = config.autoCollectFilterMode
   const sessionList = config.autoCollectSessionList
 
@@ -188,7 +194,7 @@ export function applyAutoCollect(ctx: Context, config: Settings) {
 
     if (isDailyAutoCollectLimitReached(groupId, dailyLimit, autoCollectDailyLimits)) return
 
-    const imageUrls = getMessageStickerImages(session.elements)
+    const imageUrls = getCollectableImages(session.elements, scope)
     if (!imageUrls.length) return
 
     const service = ctx.chatluna_memes
@@ -209,29 +215,37 @@ export function applyAutoCollect(ctx: Context, config: Settings) {
 
         // 没收进待审区（达到上限或出错）就撤销标记，图片再次出现时还能收集。
         let collected = false
+        let reserved: AutoCollectDailyLimitRecord | null = null
         try {
-          if (await service.getDuplicateImageByHash(hash, { includeStaged: true, includeImages: true })) {
-            collected = true
-            continue
-          }
-          if (hitDailyAutoCollectLimit(groupId, dailyLimit, autoCollectDailyLimits)) {
+          reserved = reserveDailyAutoCollectLimit(groupId, dailyLimit, autoCollectDailyLimits)
+          if (!reserved) {
             ctx.logger('chatluna-memes').debug(`Auto collect daily limit reached for group ${groupId}`)
             continue
           }
+          const reason = frequency.count > 1
+            ? `${windowMinutes} 分钟内出现 ${frequency.count} 次`
+            : (scope === 'all' ? '群聊自动收集图片' : '群聊自动收集表情包')
           await service.addStagedImageBuffer(
             buffer,
             `auto-${Date.now()}${ext}`,
             `auto:${groupId}`,
-            frequency.count > 1 ? `${windowMinutes} 分钟内出现 ${frequency.count} 次` : '群聊自动收集表情包'
+            reason
           )
           collected = true
+        } catch (error) {
+          if (reserved && autoCollectDailyLimits.get(groupId) === reserved && reserved.count > 0) {
+            reserved.count--
+          }
+          if (isDuplicateImageError(error)) {
+            collected = true
+            continue
+          }
+          throw error
         } finally {
           if (!collected) markImageFrequencyStaged(hash, groupId, autoCollectFrequencyTracker, false)
         }
       } catch (error) {
-        const message = (error as Error).message
-        // 重复图片属于正常情况；下载、写入等失败需要能在日志里看到。
-        if (message.startsWith('Duplicate image')) continue
+        const message = error instanceof Error ? error.message : String(error)
         ctx.logger('chatluna-memes').warn(`Auto collect image failed: ${message}`)
       }
     }
@@ -239,5 +253,5 @@ export function applyAutoCollect(ctx: Context, config: Settings) {
 
   ctx.interval(() => cleanupAutoCollectFrequency(windowMs, autoCollectFrequencyTracker), Math.max(60 * 1000, windowMs))
   const filterSummary = `${filterMode}(${sessionList.length})`
-  ctx.logger('chatluna-memes').info(`Auto collect started: ${windowMinutes}m/${threshold} times, ${config.minEmojiSize ?? DEFAULT_SETTINGS.minEmojiSize}KB-${config.maxEmojiSize || DEFAULT_SETTINGS.maxEmojiSize}MB, ${dailyLimit}/day/group, ${filterSummary}`)
+  ctx.logger('chatluna-memes').info(`Auto collect started: scope=${scope}, ${windowMinutes}m/${threshold} times, ${config.minEmojiSize}KB-${config.maxEmojiSize}MB, ${dailyLimit}/day/group, ${filterSummary}`)
 }

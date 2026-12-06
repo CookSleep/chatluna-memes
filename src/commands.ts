@@ -2,13 +2,19 @@ import type { Context } from 'cordis'
 import type {} from 'koishi'
 import { h, type Session } from '@satorijs/core'
 import type { Settings } from './settings'
+import { MAX_IMAGE_BYTES } from './constants'
 import { downloadImage } from './download'
 import { getMessageImages } from './auto-collect'
 import { getExtFromMagicBytes } from './image-format'
+import { CHATLUNA_MEMES_IMAGES_UPDATED } from './service'
+import { getStorageRoot, withStorageLock } from './storage'
 import { parseJsonStringArray } from './utils'
 
 /** 会写入或批量修改图库的命令所需权限。 */
 const MANAGE_AUTHORITY = 5
+
+/** 分批清空标签时的每批上限，避免 sql.js 大型 IN 查询越界。 */
+const UNTAG_BATCH_SIZE = 500
 
 export function registerCommands(ctx: Context, config: Settings) {
   const root = ctx.command('chatluna.memes', 'ChatLuna Memes 表情包')
@@ -73,7 +79,7 @@ export function registerCommands(ctx: Context, config: Settings) {
 
     for (const url of imageUrls) {
       try {
-        const buffer = await downloadImage(ctx, url, 50 * 1024 * 1024)
+        const buffer = await downloadImage(ctx, url, MAX_IMAGE_BYTES)
         const ext = getExtFromMagicBytes(buffer)
         if (!ext) {
           incompatibleCount++
@@ -82,11 +88,13 @@ export function registerCommands(ctx: Context, config: Settings) {
 
         const result = await service.addLocalImageBuffer(name, buffer, `stole${ext}`)
         savedFilenames.push(result.filename)
-        rowsToAnnotate.push({
-          id: result.id,
-          collection: name,
-          filename: result.filename,
-        })
+        if (result.created) {
+          rowsToAnnotate.push({
+            id: result.id,
+            collection: name,
+            filename: result.filename,
+          })
+        }
         successCount++
       } catch (err) {
         failedCount++
@@ -102,7 +110,9 @@ export function registerCommands(ctx: Context, config: Settings) {
     }
 
     if (service.autoAnnotate && rowsToAnnotate.length > 0) {
-      void service.queueAnnotation(rowsToAnnotate)
+      void service.queueAnnotation(rowsToAnnotate).catch((err) => {
+        ctx.logger('chatluna-memes').warn('偷图后入队 AI 标注失败:', err)
+      })
     }
 
     const skippedHints = [
@@ -160,7 +170,6 @@ export function registerCommands(ctx: Context, config: Settings) {
         },
       })
       return `批量 AI 标注${result.cancelled ? '已取消' : '已结束'}！\n成功：${result.success} 张\n失败：${result.fail} 张\n跳过：${result.skipped} 张\n取消：${result.cancelled} 张`
-
     })
 
   root
@@ -171,34 +180,56 @@ export function registerCommands(ctx: Context, config: Settings) {
       const service = ctx.chatluna_memes
       await service.ready
 
-      const filter: any = {}
-      if (options?.collection) {
-        const hasCol = await service.collectionExists(options.collection)
-        if (!hasCol) {
-          return `表情包合集 "${options.collection}" 不存在。`
+      const storageRoot = getStorageRoot(ctx.baseUrl)
+      let notFound = false
+      let empty = false
+
+      const successCount = await withStorageLock(storageRoot, async () => {
+        const filter: any = {}
+        if (options?.collection) {
+          const hasCol = await service.collectionExists(options.collection)
+          if (!hasCol) {
+            notFound = true
+            return 0
+          }
+          filter.collection = options.collection
         }
-        filter.collection = options.collection
+
+        const images = await ctx.database.get('chatluna_memes_images', filter)
+        const targets = images.filter((img) => parseJsonStringArray(img.tags).length > 0)
+
+        if (targets.length === 0) {
+          empty = true
+          return 0
+        }
+
+        if (session) {
+          void Promise.resolve(session.send(`开始清空 ${targets.length} 张表情图片的标签，请稍候...`)).catch(() => {})
+        }
+
+        let cleared = 0
+        for (let i = 0; i < targets.length; i += UNTAG_BATCH_SIZE) {
+          const batch = targets.slice(i, i + UNTAG_BATCH_SIZE)
+          try {
+            await ctx.database.set('chatluna_memes_images', { id: batch.map((row) => row.id) }, { tags: '[]' })
+            cleared += batch.length
+          } catch (err) {
+            ctx.logger('chatluna-memes').error(`Failed clearing tags for batch starting at ${i}:`, err)
+          }
+        }
+
+        if (cleared > 0) {
+          ctx.emit(CHATLUNA_MEMES_IMAGES_UPDATED)
+        }
+
+        return cleared
+      })
+
+      if (notFound) {
+        return `表情包合集 "${options!.collection}" 不存在。`
       }
-
-      const images = await ctx.database.get('chatluna_memes_images', filter)
-      const targets = images.filter((img) => parseJsonStringArray(img.tags).length > 0)
-
-      if (targets.length === 0) {
+      if (empty) {
         return '没有发现需要清空标签的图片。'
-      }
-
-      if (session) {
-        await session.send(`开始清空 ${targets.length} 张表情图片的标签，请稍候...`)
-      }
-
-      let successCount = 0
-      for (const row of targets) {
-        try {
-          await service.updateImageAnnotation(row.id, undefined, [])
-          successCount++
-        } catch (err) {
-          ctx.logger('chatluna-memes').error(`Failed clearing tag for ${row.filename}:`, err)
-        }
       }
 
       return `已成功清空 ${successCount} 张表情图片的标签！`
