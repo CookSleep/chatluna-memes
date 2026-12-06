@@ -19,7 +19,8 @@ export default defineComponent({
     CollectionInfoEditor,
   },
   setup() {
-    return useDashboardContext()
+    const { currentCollection } = useDashboardContext()
+    return { currentCollection }
   },
 })
 </script>

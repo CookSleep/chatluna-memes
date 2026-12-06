@@ -1,8 +1,9 @@
 import { computed, ref, type Ref } from 'vue'
 import { sendChatLunaMemes } from './rpc'
 import { settledBatch } from './batch'
+import { useSelection } from './useSelection'
 import { fileToBase64 } from '../utils/format'
-import { applyClickSelection, type ClickModifiers } from '../utils/selection'
+import type { ClickModifiers } from '../utils/selection'
 import type { ShowToast } from './useToast'
 import type { DialogOptions } from './useDialog'
 import type {
@@ -35,7 +36,6 @@ export function useStaging({ loading, currentCollection, showToast, confirmDialo
   const similarGroups = ref<SimilarStagedImageGroup[]>([])
   const similarLoading = ref(false)
   const similarMessage = ref('')
-  const selectedStagedIds = ref<Set<string>>(new Set())
 
   const filteredStagedImages = computed(() => {
     const query = stagingSearch.value.trim().toLowerCase()
@@ -58,47 +58,26 @@ export function useStaging({ loading, currentCollection, showToast, confirmDialo
       .filter((group) => group.items.length > 1)
   })
 
-  const selectedStagedImages = computed(() => Array.from(selectedStagedIds.value))
-  const areAllCurrentPageStagedSelected = computed(() => {
-    const items = filteredStagedImages.value
-    return items.length > 0 && items.every((item) => selectedStagedIds.value.has(item.id))
-  })
-
-  function isStagedSelected(id: string): boolean {
-    return selectedStagedIds.value.has(id)
-  }
-
-  const stagedSelectionOrder = computed(() => new Map(Array.from(selectedStagedIds.value, (id, index) => [id, index + 1])))
-  function getStagedSelectionIndex(id: string): number {
-    return stagedSelectionOrder.value.get(id) || 0
-  }
-
-  let stagedSelectionAnchor: string | null = null
+  const selection = useSelection(() => filteredStagedImages.value.map((item) => item.id))
+  const selectedStagedIds = selection.selectedSet
+  const selectedStagedImages = selection.selected
+  const areAllCurrentPageStagedSelected = selection.allVisibleSelected
 
   /** 已有选中项或按住修饰键时点击图片只做选择，否则打开原图。 */
   function handleStagedClick(item: StagedImageInfo, orderedIds: string[], event: ClickModifiers, open: () => void) {
-    const result = applyClickSelection(selectedStagedIds.value, item.id, orderedIds, stagedSelectionAnchor, event)
-    if (!result) return open()
-    selectedStagedIds.value = result.next
-    stagedSelectionAnchor = result.anchor
+    if (!selection.handleClick(item.id, orderedIds, event)) open()
   }
 
   function selectAllStaged() {
-    selectedStagedIds.value = new Set([...selectedStagedIds.value, ...filteredStagedImages.value.map((item) => item.id)])
+    selection.selectAll()
   }
 
   function toggleSelectAllStaged() {
-    const next = new Set(selectedStagedIds.value)
-    if (areAllCurrentPageStagedSelected.value) {
-      filteredStagedImages.value.forEach((item) => next.delete(item.id))
-    } else {
-      filteredStagedImages.value.forEach((item) => next.add(item.id))
-    }
-    selectedStagedIds.value = next
+    selection.toggleBatch()
   }
 
   function clearSelectedStaged() {
-    selectedStagedIds.value = new Set()
+    selection.clear()
   }
 
   async function batchDeleteStagedImages() {
@@ -113,7 +92,7 @@ export function useStaging({ loading, currentCollection, showToast, confirmDialo
       })
       const failed = ids.filter((_, index) => results[index].status === 'rejected')
       showToast(failed.length ? `已删除 ${ids.length - failed.length} 张，${failed.length} 张失败` : `已删除 ${ids.length} 张`, failed.length ? 'error' : 'success')
-      selectedStagedIds.value = new Set(failed)
+      selection.replace(failed)
       await refreshStagedImages()
       await fetchState()
     } catch (err) {
@@ -165,6 +144,7 @@ export function useStaging({ loading, currentCollection, showToast, confirmDialo
       showToast(err instanceof Error ? err.message : '刷新待审区失败', 'error')
     }
   }
+
   async function loadSimilarStagedImages() {
     const generation = ++similarGeneration
     similarLoading.value = true
@@ -209,7 +189,7 @@ export function useStaging({ loading, currentCollection, showToast, confirmDialo
       const filename = await sendChatLunaMemes('chatluna-memes/promoteStagedImage', item.id, target)
       if (filename) {
         showToast(`已归档到「${target}」`, 'success')
-        selectedStagedIds.value = new Set([...selectedStagedIds.value].filter((id) => id !== item.id))
+        selection.remove(item.id)
         invalidateCollectionPreview(target)
       } else {
         showToast('待审图片不存在或已被处理', 'error')
@@ -240,7 +220,7 @@ export function useStaging({ loading, currentCollection, showToast, confirmDialo
       showToast(failed.length
         ? `已归档 ${ids.length - failed.length} 张到「${target}」，${failed.length} 张失败${reason instanceof Error ? `：${reason.message}` : ''}`
         : `已归档 ${ids.length} 张到「${target}」`, failed.length ? 'error' : 'success')
-      selectedStagedIds.value = new Set(failed)
+      selection.replace(failed)
       if (failed.length < ids.length) invalidateCollectionPreview(target)
       await refreshStagedImages()
       await fetchState()
@@ -262,7 +242,7 @@ export function useStaging({ loading, currentCollection, showToast, confirmDialo
       })
       const failed = results.filter((result) => result.status === 'rejected').length
       showToast(failed ? `已删除 ${ids.length - failed} 张，${failed} 张失败` : `已删除 ${ids.length} 张相似图片`, failed ? 'error' : 'success')
-      selectedStagedIds.value = new Set([...selectedStagedIds.value].filter((id) => !ids.includes(id)))
+      selection.remove(...ids)
       await refreshStagedImages()
       await fetchState()
     } finally {
@@ -271,10 +251,7 @@ export function useStaging({ loading, currentCollection, showToast, confirmDialo
   }
 
   function selectGroup(group: SimilarStagedImageGroup) {
-    const next = new Set(selectedStagedIds.value)
-    const all = group.items.every((item) => next.has(item.id))
-    for (const item of group.items) all ? next.delete(item.id) : next.add(item.id)
-    selectedStagedIds.value = next
+    selection.toggleBatch(group.items.map((item) => item.id))
   }
 
   async function deleteStagedImage(item: StagedImageInfo) {
@@ -285,7 +262,7 @@ export function useStaging({ loading, currentCollection, showToast, confirmDialo
       const deleted = await sendChatLunaMemes('chatluna-memes/deleteStagedImage', item.id)
       if (deleted) {
         showToast('已删除', 'success')
-        selectedStagedIds.value = new Set([...selectedStagedIds.value].filter((id) => id !== item.id))
+        selection.remove(item.id)
       } else {
         showToast('待审图片不存在或已被处理', 'error')
       }
@@ -323,7 +300,9 @@ export function useStaging({ loading, currentCollection, showToast, confirmDialo
   return {
     stagedImages, stagingSearch, stagingBusyId, stagingViewMode, similarGroups, similarLoading, similarMessage,
     selectedStagedIds, filteredStagedImages, filteredSimilarGroups,
-    areAllCurrentPageStagedSelected, isStagedSelected, getStagedSelectionIndex,
+    areAllCurrentPageStagedSelected,
+    isStagedSelected: selection.isSelected,
+    getStagedSelectionIndex: selection.getSelectionIndex,
     toggleSelectAllStaged, selectAllStaged, handleStagedClick, clearSelectedStaged, batchDeleteStagedImages, confirmDeleteAllStagedImages,
     refreshStagedImages, setStagingViewMode, getSimilarBadge, promoteStagedImage, batchPromoteStagedImages,
     keepOneInGroup, selectGroup, deleteStagedImage, stageFilteredFiles,

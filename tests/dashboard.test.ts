@@ -104,6 +104,7 @@ describe('Dashboard 分页及标注交互', () => {
     const dashboard = useDashboard()
     await dashboard.openTagEditor('collection', 'a.png')
     expect(dashboard.tagEditorDirty.value).toBe(false)
+    expect(dashboard.tagEditorImageUrl.value).toContain('/api/collections/collection/images/a.png')
 
     dashboard.tagEditorInput.value = '新增'
     dashboard.addTagFromEditor()
@@ -274,6 +275,14 @@ describe('待审区与对话框边界行为', () => {
     )
     expect(dashboard.routeInventoryText.value).toBe('inv')
     expect(dashboard.llmPromptPreview.value).toBe('prompt')
+
+    // 预览接口返回非 2xx 时清空旧数据并提示错误，不静默残留旧值。
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 500, json: async () => ({}) } as any)
+    await dashboard.fetchSettingsPreview()
+    expect(dashboard.routeInventoryText.value).toBe('')
+    expect(dashboard.llmPromptPreview.value).toBe('')
+    expect(dashboard.previewError.value).toContain('500')
+    expect(dashboard.toast.type).toBe('error')
   })
 
   it('新对话框顶掉旧对话框时按旧对话框类型取消', async () => {

@@ -64,6 +64,7 @@
           </div>
           <el-scrollbar max-height="420px" class="cm-code">
             <pre v-if="llmPromptPreview">{{ llmPromptPreview }}</pre>
+            <pre v-else-if="previewError" class="is-placeholder">{{ previewError }}</pre>
             <pre v-else class="is-placeholder">正在生成…</pre>
           </el-scrollbar>
         </div>
@@ -144,17 +145,58 @@ export default defineComponent({
   name: 'PreviewView',
   components: { Icon },
   setup() {
-    const ctx = useDashboardContext()
-    watch(ctx.previewTarget, (target) => {
+    const {
+      collections,
+      endpoints,
+      stagedImages,
+      settings,
+      totalLocalImages,
+      totalLinks,
+      previewRouteRows,
+      routeInventoryText,
+      llmPromptPreview,
+      previewError,
+      previewTarget,
+      annotationStatus,
+      annotationStatusBusy,
+      fetchSettingsPreview,
+      handlePreviewImageError,
+      refreshAnnotationStatus,
+      cancelAnnotationTasks,
+      copyToClipboard,
+      getDisplayPath,
+      openConfig,
+    } = useDashboardContext()
+    watch(previewTarget, (target) => {
       if (!target) return
-      ctx.previewTarget.value = null
+      previewTarget.value = null
       void nextTick(() => {
         const el = document.getElementById(target)
         const head = el?.querySelector<HTMLElement>('.cm-card-head')
         if (el && head) scrollAndFlash(el, head, 'start')
       })
     }, { immediate: true })
-    return ctx
+    return {
+      collections,
+      endpoints,
+      stagedImages,
+      settings,
+      totalLocalImages,
+      totalLinks,
+      previewRouteRows,
+      routeInventoryText,
+      llmPromptPreview,
+      previewError,
+      annotationStatus,
+      annotationStatusBusy,
+      fetchSettingsPreview,
+      handlePreviewImageError,
+      refreshAnnotationStatus,
+      cancelAnnotationTasks,
+      copyToClipboard,
+      getDisplayPath,
+      openConfig,
+    }
   },
 })
 </script>
