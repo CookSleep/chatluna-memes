@@ -1,6 +1,41 @@
 import fs from 'fs/promises'
 import path from 'path'
 import { randomUUID } from 'crypto'
+import type { Context } from 'koishi'
+
+const RESERVED_PATHS = new Set([
+  'config',
+  'admin',
+  'admin-login',
+  'admin-logout',
+  'api',
+  'css',
+  'js',
+  'picture',
+  'view',
+  'project_bg',
+  'static',
+  'favicon.ico',
+])
+
+export const SAFE_ROUTE_NAME_REGEXP = /^[^\/\\?%*:|"<>.]+$/
+
+export function isReservedPath(name: string): boolean {
+  return RESERVED_PATHS.has(name) || name.includes('.')
+}
+
+export function isValidCollectionName(name: string): boolean {
+  return !!name && SAFE_ROUTE_NAME_REGEXP.test(name) && !isReservedPath(name)
+}
+
+export function getStorageRoot(baseDir: string): string {
+  return path.resolve(baseDir, 'data/chatluna-memes')
+}
+
+export async function getNextCollectionIndex(ctx: Context, collection: string): Promise<number> {
+  const [last] = await ctx.database.get('chatluna_memes_images', { collection }, { limit: 1, sort: { index: 'desc' } })
+  return (last?.index ?? 0) + 1
+}
 
 // 同一存储目录的写操作串行化，包括热重载期间的新旧服务实例。
 const locks = new Map<string, Promise<unknown>>()

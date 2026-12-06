@@ -1,4 +1,3 @@
-import path from 'path'
 import { Context, h } from 'koishi'
 import type { Settings } from './settings'
 import { MAX_IMAGE_BYTES } from './constants'
@@ -6,7 +5,7 @@ import { downloadImage } from './download'
 import { getMessageImages } from './auto-collect'
 import { getExtFromMagicBytes } from './image-format'
 import { CHATLUNA_MEMES_IMAGES_UPDATED } from './service'
-import { withStorageLock } from './storage'
+import { getStorageRoot, withStorageLock } from './storage'
 import { parseJsonStringArray } from './utils'
 
 /** 会写入或批量修改图库的命令所需权限。 */
@@ -180,7 +179,7 @@ export function registerCommands(ctx: Context, config: Settings) {
       const service = ctx.chatluna_memes
       await service.ready
 
-      const storageRoot = path.resolve(ctx.baseDir, 'data/chatluna-memes')
+      const storageRoot = getStorageRoot(ctx.baseDir)
       let notFound = false
       let empty = false
 

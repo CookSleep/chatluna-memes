@@ -44,3 +44,18 @@ export function getDailyKey(timestamp = Date.now()): string {
 export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
+
+/** 有限并发池，按顺序领取任务执行。 */
+export async function mapPool<T>(items: T[], concurrency: number, fn: (item: T) => Promise<void>) {
+  if (!items.length) return
+  let i = 0
+  const workers = Array(Math.min(concurrency, items.length)).fill(null).map(async () => {
+    while (i < items.length) {
+      const item = items[i++]
+      await fn(item)
+    }
+  })
+  const results = await Promise.allSettled(workers)
+  const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
+  if (failure) throw failure.reason
+}

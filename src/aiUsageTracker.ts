@@ -2,7 +2,7 @@ import type { Context } from 'koishi'
 import fs from 'fs/promises'
 import path from 'path'
 import { randomUUID } from 'crypto'
-import { withStorageLock } from './storage'
+import { getStorageRoot, withStorageLock } from './storage'
 import { getDailyKey } from './utils'
 
 /** 用量达到每日上限的这个比例时在日志里提醒一次。 */
@@ -13,7 +13,7 @@ interface Usage { day: string; requests: number; retries: number; successes: num
 export class AIUsageTracker {
   private usage: Usage = this.empty()
   private warned = false
-  private get filename() { return path.resolve(this.ctx.baseDir, 'data/chatluna-memes/.ai-usage.json') }
+  private get filename() { return path.join(getStorageRoot(this.ctx.baseDir), '.ai-usage.json') }
   constructor(private ctx: Context, private getDailyLimit: () => number) {}
   private get dailyLimit() { return this.getDailyLimit() }
   private empty(): Usage { return { day: getDailyKey(), requests: 0, retries: 0, successes: 0, failures: 0 } }
