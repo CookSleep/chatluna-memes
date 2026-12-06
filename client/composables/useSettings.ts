@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue'
+import { computed, onUnmounted, ref } from 'vue'
 import { sendChatLunaMemes } from './rpc'
 import type { ShowToast } from './useToast'
 import type { DialogOptions } from './useDialog'
@@ -29,6 +29,11 @@ export function useSettings({ showToast, confirmDialog, onSaved }: SettingsDeps)
   /** 从其他页面跳过来时要定位的分区或设置项 id，「配置」页处理后清空。 */
   const configTarget = ref<string | null>(null)
   let annotatorPoll: ReturnType<typeof setTimeout> | undefined
+  let unmounted = false
+  onUnmounted(() => {
+    unmounted = true
+    clearTimeout(annotatorPoll)
+  })
 
   function getMergedSessionList(draftList: string[], rawInput: string): string[] {
     const entries = parseSessionEntries(rawInput)
@@ -68,6 +73,9 @@ export function useSettings({ showToast, confirmDialog, onSaved }: SettingsDeps)
       else if (rule.integer && !Number.isInteger(value)) errors[key] = '需要是整数'
       else if (value < rule.min || value > rule.max) errors[key] = `范围 ${rule.min}~${rule.max}`
     }
+    if (!errors.minEmojiSize && !errors.maxEmojiSize && draft.minEmojiSize * 1024 >= draft.maxEmojiSize * 1024 * 1024) {
+      errors.minEmojiSize = '最小体积需小于最大体积'
+    }
     if (draft.selfUrl.trim() && !/^https?:\/\/[^\s/?#]+/i.test(draft.selfUrl.trim())) errors.selfUrl = '需以 http:// 或 https:// 开头'
     if (!normalizeBackendPath(draft.backendPath)) errors.backendPath = '只能包含字母、数字和 . _ ~ -，且不能有 . 或 .. 段'
     if (!draft.injectVariablesPrompt.trim()) errors.injectVariablesPrompt = '提示词不能为空'
@@ -106,9 +114,13 @@ export function useSettings({ showToast, confirmDialog, onSaved }: SettingsDeps)
 
   function pollAnnotator(remaining: number) {
     clearTimeout(annotatorPoll)
+    if (unmounted) return
     annotatorPoll = setTimeout(async () => {
+      if (unmounted) return
       await refreshConfigStatus()
+      if (unmounted) return
       await onSaved()
+      if (unmounted) return
       const payload = configData.value
       if (payload?.settings.model && !payload.annotatorReady && remaining > 1) pollAnnotator(remaining - 1)
     }, 2000)

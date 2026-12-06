@@ -1,4 +1,4 @@
-import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'
+import { ref, reactive, computed, nextTick, onMounted, onUnmounted, watch } from 'vue'
 import { sendChatLunaMemes } from './rpc'
 import { adminFetch } from './adminFetch'
 import { CollectionPageLoader } from './collectionResources'
@@ -67,7 +67,7 @@ export function useDashboard() {
   const collections = ref<CollectionInfo[]>([])
   const currentCollection = ref<CollectionInfo | null>(null)
 
-  const staging = useStaging({ loading, currentCollection, showToast, confirmDialog, pickCollection, fetchState, loadCollectionResources })
+  const staging = useStaging({ loading, currentCollection, showToast, confirmDialog, pickCollection, fetchState, loadCollectionResources, invalidateCollectionPreview })
   const { stagedImages, clearSelectedStaged, refreshStagedImages, stageFilteredFiles } = staging
   const config = useSettings({ showToast, confirmDialog, onSaved: () => fetchState() })
   const endpointEditor = useEndpoints({ loading, showToast, confirmDialog, fetchState, validateRouteName, getBaseRedirectUrl })
@@ -90,11 +90,11 @@ export function useDashboard() {
   const currentGalleryTab = ref<'all' | 'local' | 'external'>('all')
   const showImportLinks = ref(false)
   const selectedImageSet = ref<Set<string>>(new Set())
-  const bulkMoveTarget = ref('')
   const gallerySearch = ref('')
   const gallerySort = ref<'name' | 'nameDesc'>('name')
   const galleryFilter = ref<'all' | 'selected'>('all')
   const galleryViewMode = ref<'grid' | 'list'>('grid')
+  const galleryRefreshTick = ref(0)
   const uploadProgress = ref<{ done: number; total: number } | null>(null)
   const apiPreviewUrl = ref('')
   const apiPreviewLoading = ref(false)
@@ -136,12 +136,18 @@ export function useDashboard() {
 
   function clearSelectedImages() {
     selectedImageSet.value = new Set()
-    bulkMoveTarget.value = ''
+  }
+
+  function removeSelectedImage(value: string) {
+    if (!selectedImageSet.value.has(value)) return
+    const next = new Set(selectedImageSet.value)
+    next.delete(value)
+    selectedImageSet.value = next
   }
 
   function toggleSelectCurrentPage() {
     const next = new Set(selectedImageSet.value)
-    const values = paginatedGalleryItems.value.map((item) => item.value)
+    const values = galleryItems.value.map((item) => item.value)
     if (areAllCurrentPageImagesSelected.value) {
       values.forEach((value) => next.delete(value))
     } else {
@@ -153,7 +159,7 @@ export function useDashboard() {
   let imageSelectionAnchor: string | null = null
 
   function handleGalleryItemClick(item: AssetGalleryItem, event?: ClickModifiers) {
-    const values = paginatedGalleryItems.value.map((entry) => entry.value)
+    const values = galleryItems.value.map((entry) => entry.value)
     const result = applyClickSelection(selectedImageSet.value, item.value, values, imageSelectionAnchor, event)
     if (result) {
       selectedImageSet.value = result.next
@@ -165,7 +171,7 @@ export function useDashboard() {
 
   function selectAllCurrentPageImages() {
     const next = new Set(selectedImageSet.value)
-    for (const item of paginatedGalleryItems.value) next.add(item.value)
+    for (const item of galleryItems.value) next.add(item.value)
     selectedImageSet.value = next
   }
 
@@ -195,9 +201,7 @@ export function useDashboard() {
     if (currentGalleryTab.value === 'external') return externalItems
     return [...localItems, ...externalItems]
   })
-  const filteredGalleryItems = computed(() => galleryItems.value)
   const totalPages = computed(() => Math.max(1, Math.ceil(galleryTotal.value / pageSize.value)))
-  const paginatedGalleryItems = computed(() => filteredGalleryItems.value)
   // 选择集合里本地图片存文件名、外链存地址；文件名不含斜杠，两者不会混淆。
   const selectedImages = computed(() => Array.from(selectedImageSet.value))
   const selectedLocalImages = computed(() => selectedImages.value.filter((value) => !isLinkValue(value)))
@@ -205,7 +209,7 @@ export function useDashboard() {
   const metadata = useMetadataEditor({ currentCollection, selectedImages: selectedLocalImages, selectedImageSet, showToast, confirmDialog })
   const { imageTagsCache, imageAliasesCache, getImageCacheKey } = metadata
   const areAllCurrentPageImagesSelected = computed(() => {
-    const items = paginatedGalleryItems.value
+    const items = galleryItems.value
     return items.length > 0 && items.every((item) => selectedImageSet.value.has(item.value))
   })
   const currentCollectionCoverUrl = computed(() => {
@@ -364,20 +368,24 @@ export function useDashboard() {
     return getCollectionPreviewImages(name).slice(0, 6)
   }
 
+  function invalidateCollectionPreview(...names: string[]) {
+    for (const name of names) delete collectionPreviews[name]
+  }
+
   async function loadCollectionPreview(collection: CollectionInfo) {
     if (!collection.hasContent || collectionPreviews[collection.name]?.images.length || collectionPreviews[collection.name]?.loading) return
-    collectionPreviews[collection.name] = collectionPreviews[collection.name] || { loading: true, images: [] }
-    collectionPreviews[collection.name].loading = true
+    const state = reactive<CollectionPreviewState>({ loading: true, images: [] })
+    collectionPreviews[collection.name] = state
 
     try {
       const data = await sendChatLunaMemes('chatluna-memes/getCollectionResources', collection.name, { limit: 9 })
-      collectionPreviews[collection.name].images = data.items.map((item) => item.type === 'local'
+      if (collectionPreviews[collection.name] !== state) return
+      state.images = data.items.map((item) => item.type === 'local'
         ? getLocalImageApiUrl(collection.name, item.filename) : item.value)
-
     } catch {
-      collectionPreviews[collection.name].images = []
+      if (collectionPreviews[collection.name] === state) state.images = []
     } finally {
-      collectionPreviews[collection.name].loading = false
+      if (collectionPreviews[collection.name] === state) state.loading = false
     }
   }
 
@@ -413,7 +421,7 @@ export function useDashboard() {
   async function fetchSettingsPreview() {
     await annotation.refreshAnnotationStatus()
     try {
-      const response = await fetch(`${getBackendBaseUrl()}/api/homepage-data`)
+      const response = await adminFetch(`${getBackendBaseUrl()}/api/homepage-data`)
       if (response.ok) {
         const data = await response.json()
         routeInventoryText.value = data.routeInventory || ''
@@ -486,7 +494,8 @@ export function useDashboard() {
       loading.value = true
       await sendChatLunaMemes('chatluna-memes/deleteCollection', name)
       showToast(`已删除「${name}」`, 'success')
-      currentCollection.value = null
+      invalidateCollectionPreview(name)
+      exitCollectionDetail()
       await fetchState()
     } catch (err) {
       showToast(err instanceof Error ? err.message : '删除失败', 'error')
@@ -497,25 +506,34 @@ export function useDashboard() {
 
   async function enterCollectionDetail(item: CollectionInfo) {
     activeCollectionMenu.value = null
+    clearTimeout(galleryReloadTimer)
     pageLoader.invalidate()
     detailResources.images = []
     detailResources.links = []
     galleryTotal.value = 0
     currentCollection.value = item
     sessionStorage.setItem('chatluna_memes_active_collection', item.name)
-    externalLinksText.value = ''
-    gallerySearch.value = ''
-    gallerySort.value = 'name'
-    galleryFilter.value = 'all'
-    galleryViewMode.value = 'grid'
-    apiPreviewUrl.value = ''
-    currentPage.value = 1
-    clearSelectedImages()
+    // 重置筛选与页码时不触发防抖 watcher，避免作废下面的首次加载或发双重请求。
+    suppressGalleryWatch++
+    try {
+      currentGalleryTab.value = 'all'
+      externalLinksText.value = ''
+      gallerySearch.value = ''
+      gallerySort.value = 'name'
+      galleryFilter.value = 'all'
+      galleryViewMode.value = 'grid'
+      apiPreviewUrl.value = ''
+      currentPage.value = 1
+      clearSelectedImages()
+      await nextTick()
+    } finally {
+      suppressGalleryWatch--
+    }
     await loadCollectionResources(item.name)
-
   }
 
   function exitCollectionDetail() {
+    clearTimeout(galleryReloadTimer)
     pageLoader.invalidate()
     currentCollection.value = null
     detailResources.images = []
@@ -542,6 +560,7 @@ export function useDashboard() {
       }
       detailResources.images = data.items.filter((item) => item.type === 'local').map((item) => item.filename)
       detailResources.links = data.items.filter((item) => item.type === 'external').map((item) => item.value)
+      galleryRefreshTick.value++
       for (const item of data.items) {
         const key = getImageCacheKey(name, item.filename)
         imageTagsCache.value[key] = item.tags
@@ -555,14 +574,14 @@ export function useDashboard() {
   async function refreshCollectionResources() {
     if (!currentCollection.value) return
     loading.value = true
-    await loadCollectionResources(currentCollection.value.name)
-    await fetchState()
-    const match = collections.value.find(c => c.name === currentCollection.value?.name)
-    if (match) {
-      currentCollection.value = match
+    try {
+      galleryRefreshTick.value++
+      await loadCollectionResources(currentCollection.value.name)
+      await fetchState()
+      showToast('已刷新', 'success')
+    } finally {
+      loading.value = false
     }
-    loading.value = false
-    showToast('已刷新', 'success')
   }
 
   /**
@@ -635,6 +654,7 @@ export function useDashboard() {
   }
 
   async function syncCollectionAfterEdit(oldName: string, name: string, renamed: boolean) {
+    if (renamed) invalidateCollectionPreview(oldName, name)
     await fetchState()
     if (currentCollection.value?.name !== oldName) return
     const match = collections.value.find((item) => item.name === name)
@@ -653,6 +673,7 @@ export function useDashboard() {
     const input = e.target as HTMLInputElement
     if (input.files) {
       uploadFiles(input.files)
+      input.value = ''
     }
   }
 
@@ -712,13 +733,6 @@ export function useDashboard() {
       return
     }
 
-    if (uploadableFiles.length > 500) {
-      showToast('一次最多上传 500 张，请分批上传', 'error')
-      if (stagedCount) await fetchState()
-      return
-    }
-
-    
     let successCount = 0
     let failedCount = 0
 
@@ -755,6 +769,7 @@ export function useDashboard() {
     const avifHint = avifFiles.length ? `，${avifFiles.length} 张 AVIF 已直接拦截` : ''
 
     if (successCount > 0) {
+      invalidateCollectionPreview(destinationCollection)
       showToast(`已上传 ${successCount} 张${failedCount ? `，${failedCount} 张失败` : ''}${stagedHint}${avifHint}`, failedCount ? 'error' : 'success')
     } else {
       showToast(`上传失败${stagedHint}${avifHint}`, 'error')
@@ -773,13 +788,17 @@ export function useDashboard() {
       return
     }
 
+    const name = currentCollection.value.name
     try {
       loading.value = true
-      const count = await sendChatLunaMemes('chatluna-memes/addLinks', currentCollection.value.name, text)
+      const count = await sendChatLunaMemes('chatluna-memes/addLinks', name, text)
       showToast(count ? `已导入 ${count} 个外链` : '没有新的外链（可能格式不对或已存在）', count ? 'success' : 'error')
       externalLinksText.value = ''
-      if (count) showImportLinks.value = false
-      await loadCollectionResources(currentCollection.value.name)
+      if (count) {
+        showImportLinks.value = false
+        invalidateCollectionPreview(name)
+      }
+      await loadCollectionResources(name)
       await fetchState()
     } catch (err) {
       showToast(err instanceof Error ? err.message : '导入失败', 'error')
@@ -795,6 +814,8 @@ export function useDashboard() {
       loading.value = true
       await sendChatLunaMemes('chatluna-memes/deleteLink', collectionName, link)
       showToast('已删除外链', 'success')
+      if (currentCollection.value?.name === collectionName) removeSelectedImage(link)
+      invalidateCollectionPreview(collectionName)
       await loadCollectionResources(collectionName)
       await fetchState()
     } catch (err) {
@@ -812,6 +833,8 @@ export function useDashboard() {
       loading.value = true
       await sendChatLunaMemes('chatluna-memes/deleteLocalImage', collectionName, filename)
       showToast('已删除图片', 'success')
+      if (currentCollection.value?.name === collectionName) removeSelectedImage(filename)
+      invalidateCollectionPreview(collectionName)
       await loadCollectionResources(collectionName)
       await fetchState()
     } catch (err) {
@@ -844,6 +867,7 @@ export function useDashboard() {
       const failed = names.filter((_, index) => results[index].status === 'rejected')
       showToast(failed.length ? `已删除 ${names.length - failed.length} 张，${failed.length} 张失败` : `已删除 ${names.length} 张`, failed.length ? 'error' : 'success')
       if (currentCollection.value?.name === source) selectedImageSet.value = new Set(failed)
+      if (failed.length < names.length) invalidateCollectionPreview(source)
       await loadCollectionResources(source)
       await fetchState()
     } catch (err) {
@@ -861,6 +885,8 @@ export function useDashboard() {
       const newFilename = await sendChatLunaMemes('chatluna-memes/moveLocalImage', source, target, filename)
       if (newFilename) {
         showToast(`已移动到「${target}」`, 'success')
+        if (currentCollection.value?.name === source) removeSelectedImage(filename)
+        invalidateCollectionPreview(source, target)
         await loadCollectionResources(source)
         await fetchState()
       } else {
@@ -876,8 +902,7 @@ export function useDashboard() {
   async function moveSelectedImages() {
     if (!currentCollection.value || !selectedImages.value.length) return
     const source = currentCollection.value.name
-    const target = bulkMoveTarget.value || await pickCollection(`移动选中的 ${selectedImages.value.length} 项`, '选择目标表情包', source)
-    bulkMoveTarget.value = ''
+    const target = await pickCollection(`移动选中的 ${selectedImages.value.length} 项`, '选择目标表情包', source)
     if (!target) return
     if (target === source) {
       showToast('不能移动到当前表情包', 'error')
@@ -897,6 +922,7 @@ export function useDashboard() {
       const failed = names.filter((_, index) => results[index].status === 'rejected')
       showToast(failed.length ? `已移动 ${names.length - failed.length} 张到「${target}」，${failed.length} 张失败` : `已移动 ${names.length} 张到「${target}」`, failed.length ? 'error' : 'success')
       if (currentCollection.value?.name === source) selectedImageSet.value = new Set(failed)
+      if (failed.length < names.length) invalidateCollectionPreview(source, target)
       await loadCollectionResources(source)
       await fetchState()
     } catch (err) {
@@ -985,9 +1011,13 @@ export function useDashboard() {
   })
 
   // 监听
-  watch([gallerySearch, gallerySort, galleryFilter, currentGalleryTab], () => { currentPage.value = 1 })
   let galleryReloadTimer: ReturnType<typeof setTimeout> | undefined
+  let suppressGalleryWatch = 0
+  watch([gallerySearch, gallerySort, galleryFilter, currentGalleryTab], () => {
+    if (!suppressGalleryWatch) currentPage.value = 1
+  })
   watch([gallerySearch, gallerySort, galleryFilter, currentGalleryTab, currentPage, pageSize], () => {
+    if (suppressGalleryWatch || !currentCollection.value) return
     pageLoader.invalidate()
     clearTimeout(galleryReloadTimer)
     galleryReloadTimer = setTimeout(() => {
@@ -995,7 +1025,9 @@ export function useDashboard() {
     }, 120)
   })
   watch(selectedImages, () => {
-    if (galleryFilter.value === 'selected' && currentCollection.value) void loadCollectionResources(currentCollection.value.name)
+    if (!suppressGalleryWatch && galleryFilter.value === 'selected' && currentCollection.value) {
+      void loadCollectionResources(currentCollection.value.name)
+    }
   })
   onUnmounted(() => clearTimeout(galleryReloadTimer))
 
@@ -1024,7 +1056,6 @@ export function useDashboard() {
     backendPath,
     endpoints,
     collections,
-    stagedImages,
     currentCollection,
     collectionSearchQuery,
     collectionFilter,
@@ -1036,14 +1067,13 @@ export function useDashboard() {
     selectedImageSet,
     selectedLocalImages,
     selectedLinks,
-    bulkMoveTarget,
     gallerySearch,
     gallerySort,
     galleryFilter,
     galleryViewMode,
+    galleryRefreshTick,
     apiPreviewUrl,
     apiPreviewLoading,
-    imageTagsCache,
     activeCardMenu,
     toggleCardMenu,
     closeCardMenu,
@@ -1055,9 +1085,8 @@ export function useDashboard() {
     handleGalleryItemClick,
     selectAllCurrentPageImages,
     currentPage,
-    filteredGalleryItems,
+    galleryItems,
     totalPages,
-    paginatedGalleryItems,
     selectedImages,
     areAllCurrentPageImagesSelected,
     currentCollectionCoverUrl,
@@ -1065,7 +1094,6 @@ export function useDashboard() {
     currentCollectionTotalCount,
     previewRouteRows,
     filteredCollections,
-    clearSelectedStaged,
     routeInventoryText,
     llmPromptPreview,
     dragOver,
@@ -1074,7 +1102,6 @@ export function useDashboard() {
     openConfig,
     openPreview,
     previewTarget,
-    getRouteDisplayPath,
     getBaseRedirectUrl,
     getStagedImageUrl,
     handlePreviewImageError,
@@ -1085,7 +1112,6 @@ export function useDashboard() {
     getCollectionPreviewState,
     getCollectionCardPreviewImages,
     fetchSettingsPreview,
-    refreshStagedImages,
     copyToClipboard,
     createCollection,
     confirmDeleteCollection,

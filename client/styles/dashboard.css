@@ -193,7 +193,6 @@ html.dark .cm-theme {
   color: var(--cm-text);
 }
 .cm-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.cm-actions.is-end { justify-content: flex-end; }
 .cm-truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 
 /* 说明文字按句子主动换行，同时避免末行只剩一两个字。 */
@@ -232,8 +231,6 @@ html.dark .cm-theme {
 .cm-btn.is-block { width: 100%; }
 .cm-btn.is-primary { background: var(--cm-primary); border-color: var(--cm-primary); color: var(--cm-on-primary); }
 .cm-btn.is-primary:hover:not(:disabled) { background: var(--cm-primary-hover); border-color: var(--cm-primary-hover); }
-.cm-btn.is-primary-soft { background: var(--cm-primary-soft); border-color: transparent; color: var(--cm-primary); }
-.cm-btn.is-primary-soft:hover:not(:disabled) { background: var(--cm-primary); color: var(--cm-on-primary); }
 .cm-btn.is-danger { background: var(--cm-danger); border-color: var(--cm-danger); color: #fff; }
 .cm-btn.is-danger:hover:not(:disabled) { filter: brightness(.94); background: var(--cm-danger); }
 .cm-btn.is-danger-soft { background: transparent; border-color: var(--cm-border-strong); color: var(--cm-danger); }
@@ -647,9 +644,6 @@ html.dark .cm-menu-sep { background: rgba(255, 255, 255, .08); }
 .cm-api-preview:hover .cm-api-preview-state.is-overlay, .cm-api-preview:focus-visible .cm-api-preview-state.is-overlay { opacity: 1; }
 .cm-api-preview.is-loading .cm-api-preview-state { position: absolute; inset: 0; justify-content: center; background: color-mix(in srgb, var(--cm-surface) 60%, transparent); }
 
-.cm-import { padding: 16px 18px; margin-bottom: 16px; }
-.cm-import .cm-textarea { margin-bottom: 12px; }
-
 
 /* ---------- 多选操作栏 ---------- */
 .cm-selection-bar {
@@ -787,14 +781,13 @@ html.dark .cm-menu-sep { background: rgba(255, 255, 255, .08); }
 .cm-check .cm-icon { width: 12px; height: 12px; stroke-width: 3; opacity: 0; transition: opacity .15s; }
 .cm-check:hover .cm-icon { opacity: .9; }
 .cm-image-grid.is-selecting .cm-check, .cm-image-grid:has(.cm-check.is-checked) .cm-check { opacity: 1; }
-.cm-image-info { padding: 9px 11px 11px; min-width: 0; }
+.cm-image-info { position: relative; padding: 9px 11px 11px; min-width: 0; }
 .cm-image-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 26px; color: var(--cm-text); font-size: 13px; font-weight: 500; }
 .cm-image-sub { margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--cm-text-3); font-size: 12px; }
 .cm-tag-row { display: flex; gap: 4px; margin-top: 6px; overflow: hidden; }
 /* inline-flex 下省略号不生效，卡片里的标签只有文字，改成块级才能截断；放不下的由 TagRow 收进「+N」。 */
 .cm-tag-row .cm-tag { display: block; flex: none; line-height: 22px; }
 .cm-tag-row .cm-tag:first-child { flex-shrink: 1; min-width: 0; }
-.cm-image-info { position: relative; }
 .cm-image-menu { position: absolute; top: 5px; right: 5px; }
 
 .cm-image-grid.is-list { grid-template-columns: 1fr; gap: 8px; }

@@ -39,7 +39,7 @@ export function apply(ctx: Context, config: Config) {
   ctx.inject(['chatluna_memes'], (ctx) => {
     registerCommands(ctx, settings)
     reloadOn(ctx, [
-      'autoCollect', 'autoCollectFilterMode', 'autoCollectSessionList',
+      'autoCollect', 'autoCollectScope', 'autoCollectFilterMode', 'autoCollectSessionList',
       'emojiFrequencyWindowMinutes', 'emojiFrequencyThreshold', 'minEmojiSize', 'maxEmojiSize', 'groupAutoCollectLimit',
     ], (ctx) => applyAutoCollect(ctx, settings))
     reloadOn(ctx, ['stagingRetentionDays'], (ctx) => applyStagingCleanup(ctx, settings))

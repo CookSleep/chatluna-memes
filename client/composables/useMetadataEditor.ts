@@ -126,28 +126,29 @@ export function useMetadataEditor({ currentCollection, selectedImages, selectedI
 
   async function openTagEditor(collection: string, filename: string) {
     const generation = ++tagEditorLoad
-    tagEditorCollection.value = collection
-    tagEditorImage.value = filename
-    tagEditorInput.value = ''
-    aliasEditorInput.value = ''
-    aiAnnotating.value = false
-    aiFilled.value = false
-    let tags: string[] = []
-    let aliases: string[] = []
     try {
       const result = await sendChatLunaMemes('chatluna-memes/getImageMetadata', collection, filename)
       if (generation !== tagEditorLoad) return
-      if (result?.ok) {
-        tags = result.tags || []
-        aliases = result.aliases || []
+      if (!result?.ok) {
+        showToast(result?.error || '读取图片标注失败', 'error')
+        return
       }
-    } catch {
+      const tags = result.tags || []
+      const aliases = result.aliases || []
+      tagEditorCollection.value = collection
+      tagEditorImage.value = filename
+      tagEditorInput.value = ''
+      aliasEditorInput.value = ''
+      aiAnnotating.value = false
+      aiFilled.value = false
+      tagEditorOriginal.value = { tags, aliases }
+      tagEditorTags.value = [...tags]
+      tagEditorAliases.value = [...aliases]
+      tagEditorVisible.value = true
+    } catch (err) {
       if (generation !== tagEditorLoad) return
+      showToast(err instanceof Error ? err.message : '读取图片标注失败', 'error')
     }
-    tagEditorOriginal.value = { tags, aliases }
-    tagEditorTags.value = [...tags]
-    tagEditorAliases.value = [...aliases]
-    tagEditorVisible.value = true
   }
 
   function addTagFromEditor() {

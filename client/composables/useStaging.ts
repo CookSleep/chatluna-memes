@@ -23,13 +23,13 @@ interface StagingDeps {
   pickCollection: (title: string, message?: string, exclude?: string) => Promise<string | null>
   fetchState: () => Promise<void>
   loadCollectionResources: (name: string) => Promise<void>
+  invalidateCollectionPreview: (...names: string[]) => void
 }
 
 /** 待审区：列表、相似分组、多选以及归档和删除。 */
-export function useStaging({ loading, currentCollection, showToast, confirmDialog, pickCollection, fetchState, loadCollectionResources }: StagingDeps) {
+export function useStaging({ loading, currentCollection, showToast, confirmDialog, pickCollection, fetchState, loadCollectionResources, invalidateCollectionPreview }: StagingDeps) {
   const stagedImages = ref<StagedImageInfo[]>([])
   const stagingSearch = ref('')
-  const stagingTargetCollection = ref<Record<string, string>>({})
   const stagingBusyId = ref('')
   const stagingViewMode = ref<'all' | 'similar'>('all')
   const similarGroups = ref<SimilarStagedImageGroup[]>([])
@@ -56,14 +56,6 @@ export function useStaging({ loading, currentCollection, showToast, confirmDialo
         items: group.items.filter((item) => visibleIds.has(item.id)),
       }))
       .filter((group) => group.items.length > 1)
-  })
-
-  const similarStagedImages = computed(() => {
-    const map = new Map<string, StagedImageInfo>()
-    for (const group of filteredSimilarGroups.value) {
-      for (const item of group.items) map.set(item.id, item)
-    }
-    return Array.from(map.values())
   })
 
   const selectedStagedImages = computed(() => Array.from(selectedStagedIds.value))
@@ -93,17 +85,6 @@ export function useStaging({ loading, currentCollection, showToast, confirmDialo
 
   function selectAllStaged() {
     selectedStagedIds.value = new Set([...selectedStagedIds.value, ...filteredStagedImages.value.map((item) => item.id)])
-  }
-
-  function toggleStagedSelection(id: string) {
-    stagedSelectionAnchor = id
-    const next = new Set(selectedStagedIds.value)
-    if (next.has(id)) {
-      next.delete(id)
-    } else {
-      next.add(id)
-    }
-    selectedStagedIds.value = next
   }
 
   function toggleSelectAllStaged() {
@@ -160,35 +141,44 @@ export function useStaging({ loading, currentCollection, showToast, confirmDialo
     }
   }
 
+  let refreshGeneration = 0
+  let similarGeneration = 0
+
   async function refreshStagedImages() {
+    const generation = ++refreshGeneration
     try {
       const list = await sendChatLunaMemes('chatluna-memes/getStagedImages')
+      if (generation !== refreshGeneration) return
       stagedImages.value = Array.isArray(list) ? list : []
       // 相似分组随列表自动计算，用户不需要先切换模式才能看到或处理。
       if (stagedImages.value.length >= 2) {
         await loadSimilarStagedImages()
       } else {
+        similarGeneration++
+        similarLoading.value = false
         similarGroups.value = []
         similarMessage.value = ''
         stagingViewMode.value = 'all'
       }
     } catch (err) {
+      if (generation !== refreshGeneration) return
       showToast(err instanceof Error ? err.message : '刷新待审区失败', 'error')
     }
   }
   async function loadSimilarStagedImages() {
+    const generation = ++similarGeneration
     similarLoading.value = true
     try {
       const result = await sendChatLunaMemes('chatluna-memes/getSimilarStagedImages')
+      if (generation !== similarGeneration) return
       similarGroups.value = Array.isArray(result?.groups) ? result.groups : []
       similarMessage.value = result?.message || ''
-
     } catch (err) {
+      if (generation !== similarGeneration) return
       similarGroups.value = []
-      similarMessage.value = ''
       similarMessage.value = err instanceof Error ? err.message : '相似图片分组失败'
     } finally {
-      similarLoading.value = false
+      if (generation === similarGeneration) similarLoading.value = false
     }
   }
 
@@ -211,7 +201,7 @@ export function useStaging({ loading, currentCollection, showToast, confirmDialo
   }
 
   async function promoteStagedImage(item: StagedImageInfo, targetCollection?: string) {
-    const target = (targetCollection || stagingTargetCollection.value[item.id] || '').trim()
+    const target = (targetCollection || '').trim()
       || await pickCollection('归档到表情包', item.originalName || item.filename) || ''
     if (!target) return
     stagingBusyId.value = item.id
@@ -219,8 +209,8 @@ export function useStaging({ loading, currentCollection, showToast, confirmDialo
       const filename = await sendChatLunaMemes('chatluna-memes/promoteStagedImage', item.id, target)
       if (filename) {
         showToast(`已归档到「${target}」`, 'success')
-        delete stagingTargetCollection.value[item.id]
         selectedStagedIds.value = new Set([...selectedStagedIds.value].filter((id) => id !== item.id))
+        invalidateCollectionPreview(target)
       } else {
         showToast('待审图片不存在或已被处理', 'error')
       }
@@ -251,6 +241,7 @@ export function useStaging({ loading, currentCollection, showToast, confirmDialo
         ? `已归档 ${ids.length - failed.length} 张到「${target}」，${failed.length} 张失败${reason instanceof Error ? `：${reason.message}` : ''}`
         : `已归档 ${ids.length} 张到「${target}」`, failed.length ? 'error' : 'success')
       selectedStagedIds.value = new Set(failed)
+      if (failed.length < ids.length) invalidateCollectionPreview(target)
       await refreshStagedImages()
       await fetchState()
       if (currentCollection.value?.name === target) await loadCollectionResources(target)
@@ -294,7 +285,7 @@ export function useStaging({ loading, currentCollection, showToast, confirmDialo
       const deleted = await sendChatLunaMemes('chatluna-memes/deleteStagedImage', item.id)
       if (deleted) {
         showToast('已删除', 'success')
-        delete stagingTargetCollection.value[item.id]
+        selectedStagedIds.value = new Set([...selectedStagedIds.value].filter((id) => id !== item.id))
       } else {
         showToast('待审图片不存在或已被处理', 'error')
       }
@@ -331,8 +322,8 @@ export function useStaging({ loading, currentCollection, showToast, confirmDialo
 
   return {
     stagedImages, stagingSearch, stagingBusyId, stagingViewMode, similarGroups, similarLoading, similarMessage,
-    selectedStagedIds, filteredStagedImages, filteredSimilarGroups, similarStagedImages,
-    areAllCurrentPageStagedSelected, isStagedSelected, getStagedSelectionIndex, toggleStagedSelection,
+    selectedStagedIds, filteredStagedImages, filteredSimilarGroups,
+    areAllCurrentPageStagedSelected, isStagedSelected, getStagedSelectionIndex,
     toggleSelectAllStaged, selectAllStaged, handleStagedClick, clearSelectedStaged, batchDeleteStagedImages, confirmDeleteAllStagedImages,
     refreshStagedImages, setStagingViewMode, getSimilarBadge, promoteStagedImage, batchPromoteStagedImages,
     keepOneInGroup, selectGroup, deleteStagedImage, stageFilteredFiles,

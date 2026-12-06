@@ -48,7 +48,7 @@ export function useDialog() {
 
   function open(options: DialogOptions): Promise<DialogResult> {
     // 新对话框打开时，旧的按取消处理，避免 Promise 永远悬空。
-    resolver?.(options.input || options.choices ? null : false)
+    resolver?.(dialog.options.input || dialog.options.choices ? null : false)
     dialog.options = options
     dialog.value = options.input?.value ?? options.choices?.find((choice) => !choice.disabled)?.value ?? ''
     dialog.error = ''
