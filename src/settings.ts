@@ -32,6 +32,7 @@ export const DEFAULT_INJECT_PROMPT = `你可以发送表情包来表达情绪或
 - 拿不准选哪一项时，用 {base_url}{backend_path}?q=关键词 在全部表情包里搜索
 - 不必每次都发，合适的时候再发`
 
+export type AutoCollectScope = 'stickers' | 'all'
 export type AutoCollectFilterMode = 'blacklist' | 'whitelist'
 
 export interface Settings {
@@ -42,6 +43,7 @@ export interface Settings {
   injectVariables: boolean
   injectVariablesPrompt: string
   autoCollect: boolean
+  autoCollectScope: AutoCollectScope
   autoCollectFilterMode: AutoCollectFilterMode
   autoCollectSessionList: string[]
   emojiFrequencyWindowMinutes: number
@@ -75,6 +77,7 @@ export const DEFAULT_SETTINGS: Settings = {
   injectVariables: true,
   injectVariablesPrompt: DEFAULT_INJECT_PROMPT,
   autoCollect: false,
+  autoCollectScope: 'stickers',
   autoCollectFilterMode: 'blacklist',
   autoCollectSessionList: [],
   emojiFrequencyWindowMinutes: 10,
@@ -118,7 +121,11 @@ export const NUMBER_RULES: Record<NumericSettingKey, NumberRule> = {
 }
 
 const BOOLEAN_KEYS = ['injectVariables', 'autoCollect', 'autoAnnotate'] as const
-const FILTER_MODES: readonly AutoCollectFilterMode[] = ['blacklist', 'whitelist']
+type EnumSettingKey = 'autoCollectScope' | 'autoCollectFilterMode'
+const ENUM_RULES: Record<EnumSettingKey, { values: readonly string[]; error: string }> = {
+  autoCollectScope: { values: ['stickers', 'all'], error: '收集范围只能是表情包或所有图片' },
+  autoCollectFilterMode: { values: ['blacklist', 'whitelist'], error: '名单模式只能是黑名单或白名单' },
+}
 const PROMPT_KEYS = { injectVariablesPrompt: 'ChatLuna 提示词', annotatePrompt: '标注提示词' } as const
 
 function cleanSessionEntry(raw: string): string {
@@ -224,11 +231,10 @@ export function applySettingsPatch(current: Settings, patch: unknown): SettingsP
     } else if ((BOOLEAN_KEYS as readonly string[]).includes(key)) {
       if (typeof value !== 'boolean') return { ok: false, error: `设置项 ${key} 需要是开关` }
       ;(next as any)[key] = value
-    } else if (key === 'autoCollectFilterMode') {
-      if (typeof value !== 'string' || !(FILTER_MODES as readonly string[]).includes(value)) {
-        return { ok: false, error: '名单模式只能是黑名单或白名单' }
-      }
-      next.autoCollectFilterMode = value as AutoCollectFilterMode
+    } else if (hasOwn(ENUM_RULES, key)) {
+      const rule = ENUM_RULES[key as EnumSettingKey]
+      if (typeof value !== 'string' || !rule.values.includes(value)) return { ok: false, error: rule.error }
+      ;(next as any)[key] = value
     } else if (key === 'autoCollectSessionList') {
       if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) {
         return { ok: false, error: '会话名单需要是文本列表' }
@@ -285,9 +291,9 @@ export function resolveSettings(input: unknown): Settings {
       ;(result as any)[key] = rule.integer ? Math.round(clamped) : clamped
     } else if ((BOOLEAN_KEYS as readonly string[]).includes(key)) {
       if (typeof value === 'boolean') (result as any)[key] = value
-    } else if (key === 'autoCollectFilterMode') {
-      if (typeof value === 'string' && (FILTER_MODES as readonly string[]).includes(value)) {
-        result.autoCollectFilterMode = value as AutoCollectFilterMode
+    } else if (key in ENUM_RULES) {
+      if (typeof value === 'string' && ENUM_RULES[key as EnumSettingKey].values.includes(value)) {
+        ;(result as any)[key] = value
       }
     } else if (key === 'autoCollectSessionList') {
       if (Array.isArray(value)) result.autoCollectSessionList = cleanSessionList(value)
