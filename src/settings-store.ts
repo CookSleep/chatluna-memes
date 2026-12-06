@@ -5,7 +5,7 @@ import path from 'path'
 import { randomUUID } from 'crypto'
 import { withStorageLock } from './storage'
 import { migrateLegacySettings } from './migration'
-import { applySettingsPatch, diffFromDefaults, resolveSettings, type Settings, type SettingsPatchResult } from './settings'
+import { applySettingsPatch, cloneSettings, diffFromDefaults, resolveSettings, type Settings, type SettingsPatchResult } from './settings'
 
 export const SETTINGS_UPDATED = 'chatluna-memes/settings-updated'
 
@@ -63,10 +63,10 @@ export class SettingsStore {
       } finally {
         await fs.rm(temp, { force: true })
       }
-      const previous = { ...this.value }
+      const previous = cloneSettings(this.value)
       Object.assign(this.value, result.settings)
       ;(this.ctx as any).emit(SETTINGS_UPDATED, previous, this.value)
-      return { ok: true, settings: { ...this.value } }
+      return { ok: true, settings: cloneSettings(this.value) }
     })
   }
 }

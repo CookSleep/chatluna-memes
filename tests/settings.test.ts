@@ -1,7 +1,23 @@
 import { describe, expect, it } from 'vitest'
-import { applySettingsPatch, DEFAULT_SETTINGS, diffFromDefaults, resolveSettings } from '../src/settings'
+import {
+  applySettingsPatch, DEFAULT_SETTINGS, diffFromDefaults,
+  isAutoCollectSessionAllowed, isSettingEqual, parseSessionEntries, resolveSettings,
+} from '../src/settings'
 
 describe('settings', () => {
+  it('uses sticker-oriented auto-collect defaults', () => {
+    expect(DEFAULT_SETTINGS).toMatchObject({
+      autoCollect: false,
+      autoCollectFilterMode: 'blacklist',
+      autoCollectSessionList: [],
+      emojiFrequencyWindowMinutes: 10,
+      emojiFrequencyThreshold: 1,
+      minEmojiSize: 4,
+      maxEmojiSize: 10,
+      groupAutoCollectLimit: 50,
+    })
+  })
+
   it('falls back to defaults for invalid saved values', () => {
     const settings = resolveSettings({ autoCollect: 'yes', similarityThreshold: 2, annotatePrompt: '  ', selfUrl: 'ftp://x' })
     expect(settings.autoCollect).toBe(false)
@@ -21,12 +37,66 @@ describe('settings', () => {
   })
 
   it('stores only values that differ from defaults', () => {
-    expect(diffFromDefaults({ ...DEFAULT_SETTINGS, injectVariables: false })).toEqual({ injectVariables: false })
+    expect(diffFromDefaults({ ...DEFAULT_SETTINGS, autoCollectSessionList: [], injectVariables: false })).toEqual({ injectVariables: false })
+    expect(diffFromDefaults({ ...DEFAULT_SETTINGS, autoCollectFilterMode: 'whitelist', autoCollectSessionList: ['123456'] })).toEqual({
+      autoCollectFilterMode: 'whitelist',
+      autoCollectSessionList: ['123456'],
+    })
   })
 
-  it('normalizes valid patches', () => {
-    const result = applySettingsPatch(DEFAULT_SETTINGS, { selfUrl: 'https://bot.example.com/', backendPath: 'emoji', autoCollect: true })
-    expect(result).toMatchObject({ ok: true, settings: { selfUrl: 'https://bot.example.com', backendPath: '/emoji', autoCollect: true } })
+  it('compares scalar and array setting values accurately', () => {
+    expect(isSettingEqual(['a', 'b'], ['a', 'b'])).toBe(true)
+    expect(isSettingEqual(['a', 'b'], ['b', 'a'])).toBe(false)
+    expect(isSettingEqual(['a'], ['a', 'b'])).toBe(false)
+    expect(isSettingEqual('blacklist', 'blacklist')).toBe(true)
+  })
+
+  it('normalizes valid patches and isolates session list references', () => {
+    const current = { ...DEFAULT_SETTINGS, autoCollectSessionList: ['99999'] }
+    const result = applySettingsPatch(current, {
+      selfUrl: 'https://bot.example.com/',
+      backendPath: 'emoji',
+      autoCollect: true,
+      autoCollectFilterMode: 'whitelist',
+      autoCollectSessionList: [' 10001 ', 'onebot： 10002', '', '10001'],
+    })
+    expect(result).toMatchObject({
+      ok: true,
+      settings: {
+        selfUrl: 'https://bot.example.com',
+        backendPath: '/emoji',
+        autoCollect: true,
+        autoCollectFilterMode: 'whitelist',
+        autoCollectSessionList: ['10001', 'onebot:10002'],
+      },
+    })
+    if (result.ok) {
+      result.settings.autoCollectSessionList.push('mutated')
+      expect(current.autoCollectSessionList).toEqual(['99999'])
+    }
+  })
+
+  it('parses session entries with full-width colons, spaces and mixed separators', () => {
+    expect(parseSessionEntries('onebot： 10001, discord: 20002\n10001；telegram:-100123:456')).toEqual([
+      'onebot:10001',
+      'discord:20002',
+      '10001',
+      'telegram:-100123:456',
+    ])
+  })
+
+  it('resolves filter mode and session list safely', () => {
+    const defaults = resolveSettings({ autoCollectFilterMode: 'invalid', autoCollectSessionList: '123' })
+    expect(defaults.autoCollectFilterMode).toBe('blacklist')
+    expect(defaults.autoCollectSessionList).toEqual([])
+    expect(defaults.autoCollectSessionList).not.toBe(DEFAULT_SETTINGS.autoCollectSessionList)
+
+    const valid = resolveSettings({
+      autoCollectFilterMode: 'whitelist',
+      autoCollectSessionList: [' 123 ', 'onebot：456', 'onebot:', ':789', 'a b', 456, '123', ''],
+    })
+    expect(valid.autoCollectFilterMode).toBe('whitelist')
+    expect(valid.autoCollectSessionList).toEqual(['123', 'onebot:456'])
   })
 
   it.each([
@@ -37,6 +107,12 @@ describe('settings', () => {
     [{ aiConcurrency: 0 }, '需在 1 到 10 之间'],
     [{ aiConcurrency: 1.5 }, '需要是整数'],
     [{ autoCollect: 'true' }, '需要是开关'],
+    [{ autoCollectFilterMode: 'allow' }, '名单模式'],
+    [{ autoCollectSessionList: '123456' }, '会话名单'],
+    [{ autoCollectSessionList: [123456] }, '会话名单'],
+    [{ autoCollectSessionList: ['onebot:'] }, '格式不正确'],
+    [{ autoCollectSessionList: [':123456'] }, '格式不正确'],
+    [{ autoCollectSessionList: ['123 456'] }, '格式不正确'],
     [{ backendPath: '/a b' }, '路由前缀'],
     [{ selfUrl: 'bot.example.com' }, '对外地址'],
     [{ annotatePrompt: ' ' }, '不能为空'],
@@ -44,5 +120,26 @@ describe('settings', () => {
     const result = applySettingsPatch(DEFAULT_SETTINGS, patch)
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.error).toContain(message)
+  })
+})
+
+describe('auto-collect session filter', () => {
+  it('defaults to blacklist behavior with case-insensitive platform prefix', () => {
+    expect(isAutoCollectSessionAllowed({ platform: 'onebot', guildId: '10001' }, 'blacklist', [])).toBe(true)
+    expect(isAutoCollectSessionAllowed({ platform: 'onebot', guildId: '10001' }, 'blacklist', ['10001'])).toBe(false)
+    expect(isAutoCollectSessionAllowed({ platform: 'onebot', guildId: '10001' }, 'blacklist', ['OneBot:10001'])).toBe(false)
+    expect(isAutoCollectSessionAllowed({ platform: 'discord', guildId: '10001' }, 'blacklist', ['onebot:10001'])).toBe(true)
+  })
+
+  it('matches guildId, channelId, platform-prefixed and colon-containing IDs in whitelist mode', () => {
+    expect(isAutoCollectSessionAllowed({ platform: 'onebot', guildId: '10001' }, 'whitelist', [])).toBe(false)
+    expect(isAutoCollectSessionAllowed({ platform: 'onebot', guildId: '10001' }, 'whitelist', ['10001'])).toBe(true)
+    expect(isAutoCollectSessionAllowed({ platform: 'discord', guildId: 'g1', channelId: 'c2' }, 'whitelist', ['c2'])).toBe(true)
+    expect(isAutoCollectSessionAllowed({ platform: 'discord', guildId: 'g1', channelId: 'c2' }, 'whitelist', ['discord:c2'])).toBe(true)
+    expect(isAutoCollectSessionAllowed({ platform: 'discord', guildId: 'g1', channelId: 'c2' }, 'whitelist', ['Discord:g1'])).toBe(true)
+    expect(isAutoCollectSessionAllowed({ platform: 'discord', guildId: 'g1', channelId: 'c2' }, 'whitelist', ['onebot:g1'])).toBe(false)
+    expect(isAutoCollectSessionAllowed({ platform: 'telegram', channelId: '-100123:456' }, 'whitelist', ['-100123:456'])).toBe(true)
+    expect(isAutoCollectSessionAllowed({ platform: 'telegram', channelId: '-100123:456' }, 'whitelist', ['telegram:-100123:456'])).toBe(true)
+    expect(isAutoCollectSessionAllowed({ platform: 'onebot' }, 'blacklist', [])).toBe(false)
   })
 })

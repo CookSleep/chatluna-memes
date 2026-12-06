@@ -1,7 +1,7 @@
 import { existsSync } from 'fs'
 import path from 'path'
 import { Context } from 'koishi'
-import type { Settings } from './settings'
+import { cloneSettings, DEFAULT_SETTINGS, type Settings } from './settings'
 import {
   type ChatLunaMemesService,
 } from './service'
@@ -66,11 +66,13 @@ export function applyConsole(ctx: Context, config: Settings, store: SettingsStor
           stagingRetentionDays: config.stagingRetentionDays || 0,
           autoCollect: {
             enabled: !!config.autoCollect,
-            windowMinutes: Math.max(1, config.emojiFrequencyWindowMinutes || 10),
-            threshold: Math.max(1, config.emojiFrequencyThreshold || 3),
-            minSizeKB: Math.max(0, config.minEmojiSize ?? 4),
-            maxSizeMB: Math.max(1, config.maxEmojiSize || 15),
-            dailyLimit: Math.max(1, config.groupAutoCollectLimit || 300),
+            filterMode: config.autoCollectFilterMode,
+            sessionListCount: config.autoCollectSessionList.length,
+            windowMinutes: Math.max(1, config.emojiFrequencyWindowMinutes || DEFAULT_SETTINGS.emojiFrequencyWindowMinutes),
+            threshold: Math.max(1, config.emojiFrequencyThreshold || DEFAULT_SETTINGS.emojiFrequencyThreshold),
+            minSizeKB: Math.max(0, config.minEmojiSize ?? DEFAULT_SETTINGS.minEmojiSize),
+            maxSizeMB: Math.max(1, config.maxEmojiSize || DEFAULT_SETTINGS.maxEmojiSize),
+            dailyLimit: Math.max(1, config.groupAutoCollectLimit || DEFAULT_SETTINGS.groupAutoCollectLimit),
           },
         },
       }
@@ -78,7 +80,7 @@ export function applyConsole(ctx: Context, config: Settings, store: SettingsStor
   )
 
   addListener('chatluna-memes/getSettings', () => ({
-    settings: { ...config },
+    settings: cloneSettings(config),
     models: listChatModels(ctx),
     chatlunaAvailable: !!ctx.get('chatluna'),
     annotatorReady: !!service.annotator,

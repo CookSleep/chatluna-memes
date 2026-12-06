@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { useDashboard } from '../client/composables/useDashboard'
+import { DEFAULT_SETTINGS } from '../src/settings'
 
 const mocks = vi.hoisted(() => ({ send: vi.fn(), cleanup: [] as Array<() => void> }))
 vi.mock('@koishijs/client', () => ({ send: mocks.send, store: { user: { token: 'session' } } }))
@@ -87,5 +88,51 @@ describe('Dashboard 分页及标注交互', () => {
     await saving
     expect(dashboard.tagEditorVisible.value).toBe(false)
     expect(dashboard.tagEditorSaving.value).toBe(false)
+  })
+})
+
+describe('配置页收集名单草稿与保存', () => {
+  it('未按回车输入即触发脏状态，保存自动合并且隔离数组引用', async () => {
+    const initial = { ...DEFAULT_SETTINGS, autoCollectSessionList: ['10001'] }
+    mocks.send.mockImplementation(async (event, patch) => {
+      if (event === 'chatluna-memes/getSettings') {
+        return { settings: initial, models: [], chatlunaAvailable: false, annotatorReady: false, serverSelfUrl: '' }
+      }
+      if (event === 'chatluna-memes/updateSettings') {
+        return { ok: true, settings: { ...initial, ...patch } }
+      }
+      if (event === 'chatluna-memes/getState') {
+        return { backendPath: '/chatluna-memes', authEnabled: true, endpoints: [], collections: [], stagedImages: [], settings: {} }
+      }
+      throw new Error(`Unexpected RPC: ${event}`)
+    })
+
+    const dashboard = useDashboard()
+    await dashboard.loadConfig()
+    expect(dashboard.configDirty.value).toBe(false)
+
+    dashboard.collectSessionInput.value = 'onebot:'
+    expect(dashboard.configDirty.value).toBe(true)
+    expect(dashboard.configValid.value).toBe(false)
+    await dashboard.saveConfig()
+    expect(mocks.send).not.toHaveBeenCalledWith('chatluna-memes/updateSettings', expect.anything())
+
+    dashboard.collectSessionInput.value = 'onebot： 10002'
+    expect(dashboard.configValid.value).toBe(true)
+    await dashboard.saveConfig()
+    expect(mocks.send).toHaveBeenCalledWith('chatluna-memes/updateSettings', {
+      autoCollectSessionList: ['10001', 'onebot:10002'],
+    })
+    expect(dashboard.collectSessionInput.value).toBe('')
+    expect(dashboard.configDirty.value).toBe(false)
+
+    dashboard.restoreConfigDefault('autoCollectSessionList')
+    dashboard.configDraft.value!.autoCollectSessionList.push('temp')
+    expect(DEFAULT_SETTINGS.autoCollectSessionList).toEqual([])
+    dashboard.collectSessionInput.value = '99999'
+    dashboard.resetConfigDraft()
+    expect(dashboard.collectSessionInput.value).toBe('')
+    expect(dashboard.configDraft.value!.autoCollectSessionList).toEqual(['10001', 'onebot:10002'])
+    expect(dashboard.configDraft.value!.autoCollectSessionList).not.toBe(dashboard.configData.value!.settings.autoCollectSessionList)
   })
 })

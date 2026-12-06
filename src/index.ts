@@ -14,7 +14,7 @@ import {
   CHATLUNA_MEMES_IMAGES_UPDATED,
   ChatLunaMemesService,
 } from './service'
-import type { Settings } from './settings'
+import { isSettingEqual, type Settings } from './settings'
 import { SETTINGS_UPDATED, SettingsStore } from './settings-store'
 import { applyStagingCleanup } from './staging-cleanup'
 
@@ -22,7 +22,7 @@ import { applyStagingCleanup } from './staging-cleanup'
 function reloadOn(ctx: Context, keys: (keyof Settings)[], plugin: (ctx: Context) => void) {
   let fork: ForkScope = ctx.plugin(plugin)
   ;(ctx as any).on(SETTINGS_UPDATED, (previous: Settings, next: Settings) => {
-    if (!keys.some((key) => previous[key] !== next[key])) return
+    if (!keys.some((key) => !isSettingEqual(previous[key], next[key]))) return
     fork.dispose()
     fork = ctx.plugin(plugin)
   })
@@ -38,8 +38,10 @@ export function apply(ctx: Context, config: Config) {
   // 用到 ctx.chatluna_memes 的功能必须通过 inject 声明依赖。
   ctx.inject(['chatluna_memes'], (ctx) => {
     registerCommands(ctx, settings)
-    reloadOn(ctx, ['autoCollect', 'emojiFrequencyWindowMinutes', 'emojiFrequencyThreshold', 'minEmojiSize', 'maxEmojiSize', 'groupAutoCollectLimit'],
-      (ctx) => applyAutoCollect(ctx, settings))
+    reloadOn(ctx, [
+      'autoCollect', 'autoCollectFilterMode', 'autoCollectSessionList',
+      'emojiFrequencyWindowMinutes', 'emojiFrequencyThreshold', 'minEmojiSize', 'maxEmojiSize', 'groupAutoCollectLimit',
+    ], (ctx) => applyAutoCollect(ctx, settings))
     reloadOn(ctx, ['stagingRetentionDays'], (ctx) => applyStagingCleanup(ctx, settings))
   })
 
