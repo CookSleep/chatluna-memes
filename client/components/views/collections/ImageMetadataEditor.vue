@@ -90,7 +90,7 @@ export default defineComponent({
     const ctx = useDashboardContext()
     const editorImageUrl = computed(() => {
       if (!ctx.tagEditorCollection.value || !ctx.tagEditorImage.value) return ''
-      const item = ctx.paginatedGalleryItems.value.find((entry) => entry.type === 'local' && entry.value === ctx.tagEditorImage.value)
+      const item = ctx.galleryItems.value.find((entry) => entry.type === 'local' && entry.value === ctx.tagEditorImage.value)
       return item?.src || ''
     })
     return { ...ctx, editorImageUrl }

@@ -8,6 +8,7 @@ describe('settings', () => {
   it('uses sticker-oriented auto-collect defaults', () => {
     expect(DEFAULT_SETTINGS).toMatchObject({
       autoCollect: false,
+      autoCollectScope: 'stickers',
       autoCollectFilterMode: 'blacklist',
       autoCollectSessionList: [],
       emojiFrequencyWindowMinutes: 10,
@@ -38,7 +39,8 @@ describe('settings', () => {
 
   it('stores only values that differ from defaults', () => {
     expect(diffFromDefaults({ ...DEFAULT_SETTINGS, autoCollectSessionList: [], injectVariables: false })).toEqual({ injectVariables: false })
-    expect(diffFromDefaults({ ...DEFAULT_SETTINGS, autoCollectFilterMode: 'whitelist', autoCollectSessionList: ['123456'] })).toEqual({
+    expect(diffFromDefaults({ ...DEFAULT_SETTINGS, autoCollectScope: 'all', autoCollectFilterMode: 'whitelist', autoCollectSessionList: ['123456'] })).toEqual({
+      autoCollectScope: 'all',
       autoCollectFilterMode: 'whitelist',
       autoCollectSessionList: ['123456'],
     })
@@ -57,6 +59,7 @@ describe('settings', () => {
       selfUrl: 'https://bot.example.com/',
       backendPath: 'emoji',
       autoCollect: true,
+      autoCollectScope: 'all',
       autoCollectFilterMode: 'whitelist',
       autoCollectSessionList: [' 10001 ', 'onebot： 10002', '', '10001'],
     })
@@ -66,6 +69,7 @@ describe('settings', () => {
         selfUrl: 'https://bot.example.com',
         backendPath: '/emoji',
         autoCollect: true,
+        autoCollectScope: 'all',
         autoCollectFilterMode: 'whitelist',
         autoCollectSessionList: ['10001', 'onebot:10002'],
       },
@@ -85,16 +89,19 @@ describe('settings', () => {
     ])
   })
 
-  it('resolves filter mode and session list safely', () => {
-    const defaults = resolveSettings({ autoCollectFilterMode: 'invalid', autoCollectSessionList: '123' })
+  it('resolves scope, filter mode and session list safely', () => {
+    const defaults = resolveSettings({ autoCollectScope: 'invalid', autoCollectFilterMode: 'invalid', autoCollectSessionList: '123' })
+    expect(defaults.autoCollectScope).toBe('stickers')
     expect(defaults.autoCollectFilterMode).toBe('blacklist')
     expect(defaults.autoCollectSessionList).toEqual([])
     expect(defaults.autoCollectSessionList).not.toBe(DEFAULT_SETTINGS.autoCollectSessionList)
 
     const valid = resolveSettings({
+      autoCollectScope: 'all',
       autoCollectFilterMode: 'whitelist',
       autoCollectSessionList: [' 123 ', 'onebot：456', 'onebot:', ':789', 'a b', 456, '123', ''],
     })
+    expect(valid.autoCollectScope).toBe('all')
     expect(valid.autoCollectFilterMode).toBe('whitelist')
     expect(valid.autoCollectSessionList).toEqual(['123', 'onebot:456'])
   })
@@ -107,6 +114,7 @@ describe('settings', () => {
     [{ aiConcurrency: 0 }, '需在 1 到 10 之间'],
     [{ aiConcurrency: 1.5 }, '需要是整数'],
     [{ autoCollect: 'true' }, '需要是开关'],
+    [{ autoCollectScope: 'photos' }, '收集范围'],
     [{ autoCollectFilterMode: 'allow' }, '名单模式'],
     [{ autoCollectSessionList: '123456' }, '会话名单'],
     [{ autoCollectSessionList: [123456] }, '会话名单'],

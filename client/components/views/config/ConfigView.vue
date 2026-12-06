@@ -119,16 +119,27 @@
             <span class="cm-config-icon"><Icon name="inbox" /></span>
             <div class="cm-config-heading">
               <h3>自动收集</h3>
-              <p class="cm-hint">监听群聊中的表情包（忽略普通图片和系统小黄脸），满足条件后放进待审区，由你确认后再归档。</p>
+              <p class="cm-hint">监听群聊中的表情包或图片，满足条件后放进待审区，由你确认后再归档。</p>
             </div>
-            <SwitchToggle v-model="configDraft.autoCollect" label="自动收集群聊表情包" />
+            <SwitchToggle v-model="configDraft.autoCollect" label="自动收集群聊图片" />
           </header>
 
           <div class="cm-config-body" :class="{ 'is-off': !configDraft.autoCollect }">
             <div class="cm-setting">
               <div class="cm-setting-text">
+                <label>图片收集范围</label>
+                <p v-if="configDraft.autoCollectScope === 'stickers'">只收集群聊中的表情包（忽略普通图片）。</p>
+                <p v-else>收集群聊中的所有图片。</p>
+              </div>
+              <div class="cm-setting-control">
+                <SegmentedControl v-model="configDraft.autoCollectScope" :options="collectScopeOptions" label="图片收集范围" />
+              </div>
+            </div>
+
+            <div class="cm-setting">
+              <div class="cm-setting-text">
                 <label>触发条件</label>
-                <p>在同一个群里统计，设为 1 次时收到表情包即收集；已在表情包或待审区里的不会重复收集。</p>
+                <p>在同一个群里统计，设为 1 次时收到{{ configDraft.autoCollectScope === 'all' ? '图片' : '表情包' }}即收集；已在表情包或待审区里的不会重复收集。</p>
               </div>
               <div class="cm-setting-control">
                 <div class="cm-setting-inline">
@@ -144,7 +155,7 @@
 
             <div class="cm-setting">
               <div class="cm-setting-text">
-                <label>表情包体积</label>
+                <label>图片体积</label>
                 <p>QQ 表情多在 5~40 KB，下限设得太高会漏掉大部分表情。</p>
               </div>
               <div class="cm-setting-control">
@@ -153,9 +164,7 @@
                   <span>到</span>
                   <SettingNumber v-model="configDraft.maxEmojiSize" unit="MB" label="最大体积（MB）" :min="rules.maxEmojiSize.min" :max="rules.maxEmojiSize.max" :error="configErrors.maxEmojiSize" />
                 </div>
-                <p v-if="configErrors.minEmojiSize || configErrors.maxEmojiSize" class="cm-field-error">
-                  {{ configErrors.minEmojiSize ? `最小体积${configErrors.minEmojiSize} KB` : `最大体积${configErrors.maxEmojiSize} MB` }}
-                </p>
+                <p v-if="sizeError" class="cm-field-error">{{ sizeError }}</p>
               </div>
             </div>
 
@@ -177,22 +186,7 @@
                 <p v-else>只收集下方名单中的会话；名单为空时不会收集任何群聊。</p>
               </div>
               <div class="cm-setting-control">
-                <div class="cm-segmented" role="radiogroup" aria-label="名单模式">
-                  <button
-                    type="button"
-                    role="radio"
-                    :aria-checked="configDraft.autoCollectFilterMode === 'blacklist'"
-                    :class="{ 'is-active': configDraft.autoCollectFilterMode === 'blacklist' }"
-                    @click="configDraft.autoCollectFilterMode = 'blacklist'"
-                  >黑名单</button>
-                  <button
-                    type="button"
-                    role="radio"
-                    :aria-checked="configDraft.autoCollectFilterMode === 'whitelist'"
-                    :class="{ 'is-active': configDraft.autoCollectFilterMode === 'whitelist' }"
-                    @click="configDraft.autoCollectFilterMode = 'whitelist'"
-                  >白名单</button>
-                </div>
+                <SegmentedControl v-model="configDraft.autoCollectFilterMode" :options="filterModeOptions" label="名单模式" />
               </div>
             </div>
 
@@ -428,6 +422,7 @@
 import { computed, defineComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import Icon from '../../shared/Icon.vue'
 import LoadingSpinner from '../../shared/LoadingSpinner.vue'
+import SegmentedControl from '../../shared/SegmentedControl.vue'
 import SwitchToggle from '../../shared/SwitchToggle.vue'
 import SettingNumber from './SettingNumber.vue'
 import { useDashboardContext } from '../../../composables/dashboardContext'
@@ -437,9 +432,19 @@ import { DEFAULT_SETTINGS, MAX_RETRY_DELAY, NUMBER_RULES, type NumericSettingKey
 const sections = [
   { id: 'cm-config-access', label: '访问地址', icon: 'globe', keys: ['selfUrl', 'backendPath'] },
   { id: 'cm-config-chatluna', label: 'ChatLuna 注入', icon: 'message', keys: ['injectVariables', 'injectVariablesPrompt'] },
-  { id: 'cm-config-collect', label: '自动收集', icon: 'inbox', keys: ['autoCollect', 'autoCollectFilterMode', 'autoCollectSessionList', 'emojiFrequencyWindowMinutes', 'emojiFrequencyThreshold', 'minEmojiSize', 'maxEmojiSize', 'groupAutoCollectLimit'] },
+  { id: 'cm-config-collect', label: '自动收集', icon: 'inbox', keys: ['autoCollect', 'autoCollectScope', 'autoCollectFilterMode', 'autoCollectSessionList', 'emojiFrequencyWindowMinutes', 'emojiFrequencyThreshold', 'minEmojiSize', 'maxEmojiSize', 'groupAutoCollectLimit'] },
   { id: 'cm-config-staging', label: '待审区', icon: 'layers', keys: ['similarityThreshold', 'stagingRetentionDays'] },
   { id: 'cm-config-ai', label: 'AI 标注', icon: 'sparkles', keys: ['model', 'autoAnnotate', 'aiDailyLimit', 'annotatePrompt', 'aiConcurrency', 'aiMaxAttempts', 'aiRetryDelay', 'aiRequestTimeout'] },
+] as const
+
+const collectScopeOptions = [
+  { value: 'stickers', label: '表情包' },
+  { value: 'all', label: '所有图片' },
+] as const
+
+const filterModeOptions = [
+  { value: 'blacklist', label: '黑名单' },
+  { value: 'whitelist', label: '白名单' },
 ] as const
 
 const advancedFields: { key: NumericSettingKey; label: string; unit: string; hint: string }[] = [
@@ -462,7 +467,7 @@ const annotateTokens = [
 
 export default defineComponent({
   name: 'ConfigView',
-  components: { Icon, LoadingSpinner, SwitchToggle, SettingNumber },
+  components: { Icon, LoadingSpinner, SegmentedControl, SwitchToggle, SettingNumber },
   setup() {
     const ctx = useDashboardContext()
     const { configData, configDraft, configChangedKeys, configDirty, configTarget, collectSessionInput, commitCollectSessionInput, saveConfig } = ctx
@@ -471,6 +476,14 @@ export default defineComponent({
     const annotatePrompt = ref<HTMLTextAreaElement | null>(null)
     const collectSessionInputEl = ref<HTMLInputElement | null>(null)
     const advancedOpen = ref(false)
+
+    const sizeError = computed(() => {
+      const minErr = ctx.configErrors.value.minEmojiSize
+      if (minErr) return minErr.startsWith('最小体积') ? minErr : `最小体积${minErr}`
+      const maxErr = ctx.configErrors.value.maxEmojiSize
+      if (maxErr) return `最大体积${maxErr}`
+      return ''
+    })
 
     const examplePrefix = computed(() => {
       const base = configDraft.value?.selfUrl || configData.value?.serverSelfUrl || ''
@@ -608,9 +621,9 @@ export default defineComponent({
 
     return {
       ...ctx,
-      sections, advancedFields, advancedKeys, injectTokens, annotateTokens,
+      sections, collectScopeOptions, filterModeOptions, advancedFields, advancedKeys, injectTokens, annotateTokens,
       rules: NUMBER_RULES, defaults: DEFAULT_SETTINGS as Settings,
-      activeSection, advancedOpen, examplePrefix, rangeFill, modelOptions, annotatorState,
+      activeSection, advancedOpen, sizeError, examplePrefix, rangeFill, modelOptions, annotatorState,
       injectVariablesPrompt, annotatePrompt, collectSessionInputEl,
       sectionChanged, scrollToSection, toggleRetention, insertToken,
       onPasteCollectSessions, removeCollectSession,

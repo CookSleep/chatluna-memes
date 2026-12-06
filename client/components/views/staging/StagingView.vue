@@ -8,7 +8,7 @@
           <button v-if="stagedImages.length" type="button" class="cm-btn is-danger-soft" @click="confirmDeleteAllStagedImages"><Icon name="trash" />全部清空</button>
         </div>
       </div>
-      <p class="cm-subtitle">群聊里自动收集的表情包，以及上传时被拦下的超大图片，会先放在这里。<br />归档到表情包后才会被使用，不需要的直接删除。</p>
+      <p class="cm-subtitle">群聊里自动收集的图片，以及上传时被拦下的超大图片，会先放在这里。<br />归档到表情包后才会被使用，不需要的直接删除。</p>
     </header>
 
     <div class="cm-callout" :class="{ 'is-info': autoCollect?.enabled }">
@@ -16,13 +16,13 @@
       <span v-if="!autoCollect">正在读取自动收集配置…</span>
       <span v-else-if="autoCollect.enabled">
         <template v-if="autoCollect.threshold <= 1">
-          自动收集已开启：只收集群聊中的表情包（忽略普通图片），收到后自动放进待审区。
+          自动收集已开启：{{ autoCollect.scope === 'all' ? '收集群聊中的所有图片' : '只收集群聊中的表情包（忽略普通图片）' }}，收到后自动放进待审区。
         </template>
         <template v-else>
-          自动收集已开启：只收集群聊中的表情包（忽略普通图片），同一个群 {{ autoCollect.windowMinutes }} 分钟内出现 {{ autoCollect.threshold }} 次就会收进来。
+          自动收集已开启：{{ autoCollect.scope === 'all' ? '收集群聊中的所有图片' : '只收集群聊中的表情包（忽略普通图片）' }}，同一个群 {{ autoCollect.windowMinutes }} 分钟内出现 {{ autoCollect.threshold }} 次就会收进来。
         </template>
         <br />
-        只收集 {{ autoCollect.minSizeKB }} KB ~ {{ autoCollect.maxSizeMB }} MB 的表情包，每群每天最多 {{ autoCollect.dailyLimit }} 张；已在表情包或待审区里的不会重复收集。
+        只收集 {{ autoCollect.minSizeKB }} KB ~ {{ autoCollect.maxSizeMB }} MB 的{{ autoCollect.scope === 'all' ? '图片' : '表情包' }}，每群每天最多 {{ autoCollect.dailyLimit }} 张；已在表情包或待审区里的不会重复收集。
         <template v-if="autoCollect.filterMode === 'whitelist'">
           <br />{{ autoCollect.sessionListCount ? `白名单模式：仅收集 ${autoCollect.sessionListCount} 个指定会话。` : '白名单模式：名单为空，暂不收集任何群聊。' }}
         </template>
@@ -31,9 +31,9 @@
         </template>
       </span>
       <span v-else>
-        自动收集未开启，群聊里的表情包不会进入待审区。<br />
+        自动收集未开启，群聊里的图片不会进入待审区。<br />
         目前只有一种情况会进来：在管理页上传图片时，超过 10 MB 的会先放在这里等你确认。<br />
-        想收集群聊里的表情包，可以在<button type="button" class="cm-inline-link" @click="openConfig('cm-config-collect')">「配置」</button>中开启自动收集。
+        想收集群聊里的表情包或图片，可以在<button type="button" class="cm-inline-link" @click="openConfig('cm-config-collect')">「配置」</button>中开启自动收集。
       </span>
     </div>
 

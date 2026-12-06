@@ -37,7 +37,7 @@
       <h3>这个表情包还是空的</h3>
       <p>点击这里选择图片，或者直接把图片拖进页面。</p>
     </div>
-    <div v-else-if="!filteredGalleryItems.length" class="cm-empty is-compact">
+    <div v-else-if="!galleryItems.length" class="cm-empty is-compact">
       <h3>没有匹配的图片</h3>
       <p>换个关键词或筛选条件试试。</p>
     </div>
@@ -45,7 +45,7 @@
     <template v-else>
       <div :class="['cm-image-grid', { 'is-list': galleryViewMode === 'list', 'is-selecting': selectedImages.length }]">
         <article
-          v-for="item in paginatedGalleryItems"
+          v-for="item in galleryItems"
           :key="item.id"
           class="cm-image-card"
           :class="{
@@ -115,7 +115,7 @@
   </section>
 </template>
 <script lang="ts">
-import { defineComponent, reactive } from 'vue'
+import { defineComponent, reactive, watch } from 'vue'
 import Icon from '../../shared/Icon.vue'
 import SelectionBar from '../../shared/SelectionBar.vue'
 import TagRow from '../../shared/TagRow.vue'
@@ -128,6 +128,7 @@ export default defineComponent({
   setup() {
     const ctx = useDashboardContext()
     const brokenImages = reactive(new Set<string>())
+    watch(() => ctx.galleryRefreshTick.value, () => brokenImages.clear())
     useSelectionShortcuts({
       selectAll: ctx.selectAllCurrentPageImages,
       clear: () => {

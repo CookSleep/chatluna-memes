@@ -1,4 +1,4 @@
-import type { AutoCollectFilterMode, Settings, SettingsPatchResult } from './settings'
+import type { AutoCollectFilterMode, AutoCollectScope, Settings, SettingsPatchResult } from './settings'
 import type {} from '@koishijs/plugin-console'
 
 export type ConsoleDate = string | Date
@@ -63,6 +63,7 @@ export interface ConsoleSimilarStagedImagesResult {
 
 export interface ConsoleAutoCollectSettings {
   enabled: boolean
+  scope: AutoCollectScope
   filterMode: AutoCollectFilterMode
   sessionListCount: number
   windowMinutes: number
