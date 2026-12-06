@@ -8,6 +8,7 @@ import {
   buildInvertedIndex,
   getImageSearchCache,
   invalidateAllImagesCache,
+  findByQuery,
 } from '../src/search'
 import { SEARCH_SCORING, SEARCH_SCORE_THRESHOLD } from '../src/constants'
 
@@ -43,6 +44,61 @@ describe('搜索规模一致性及缓存', () => {
     expect((await first).images[0].row.id).toBe('new')
     expect((await second).images[0].row.id).toBe('new')
     expect(database.get).toHaveBeenCalledTimes(2)
+  })
+  it('合集搜索复用全表缓存和倒排索引，不重复查库', async () => {
+    invalidateAllImagesCache()
+    const rows = [
+      { id: 'c1', collection: 'cats', filename: 'meow.png', type: 'local', aliases: '["布偶猫咪"]', tags: '["动物"]' },
+      { id: 'd1', collection: 'dogs', filename: 'woof.png', type: 'local', aliases: '["柴犬汪汪"]', tags: '["动物"]' },
+      ...Array.from({ length: 505 }, (_, i) => ({
+        id: `pad-${i}`,
+        collection: 'others',
+        filename: `pad${i}.png`,
+        type: 'local',
+        aliases: '[]',
+        tags: '[]',
+      })),
+    ]
+    const database = { get: vi.fn(async () => rows) }
+    const ctx = { database } as any
+    const config = { backendPath: '/memes', selfUrl: 'https://memes.example.com' } as any
+    const service = {
+      getResourceByRow: vi.fn(async (row: any) => ({ type: 'local', filename: row.filename, value: row.filename })),
+    } as any
+
+    const catHit = await findByQuery(ctx, config, service, '布偶猫咪', undefined, 'cats')
+    expect(catHit?.redirectTo).toBe('https://memes.example.com/memes/api/collections/cats/images/meow.png')
+    // 指定错误合集时不应命中其他合集的图片。
+    const missInDogs = await findByQuery(ctx, config, service, '布偶猫咪', undefined, 'dogs')
+    expect(missInDogs).toBeNull()
+    const dogHit = await findByQuery(ctx, config, service, '柴犬汪汪', undefined, 'dogs')
+    expect(dogHit?.redirectTo).toBe('https://memes.example.com/memes/api/collections/dogs/images/woof.png')
+    // 三次合集搜索共用同一份全表缓存，只查一次数据库。
+    expect(database.get).toHaveBeenCalledTimes(1)
+    expect(database.get).toHaveBeenCalledWith('chatluna_memes_images', {})
+  })
+  it('小规模无倒排索引时合集搜索同样复用全表缓存并按合集过滤', async () => {
+    invalidateAllImagesCache()
+    const rows = [
+      { id: 'c1', collection: 'cats', filename: 'meow.png', type: 'local', aliases: '["布偶猫咪"]', tags: '["动物"]' },
+      { id: 'd1', collection: 'dogs', filename: 'woof.png', type: 'local', aliases: '["柴犬汪汪"]', tags: '["动物"]' },
+    ]
+    const database = { get: vi.fn(async () => rows) }
+    const ctx = { database } as any
+    const config = { backendPath: '/memes', selfUrl: 'https://memes.example.com' } as any
+    const service = {
+      getResourceByRow: vi.fn(async (row: any) => ({ type: 'local', filename: row.filename, value: row.filename })),
+    } as any
+
+    const cache = await getImageSearchCache(ctx)
+    expect(cache.index).toBeNull()
+    const catHit = await findByQuery(ctx, config, service, '动物', undefined, 'cats')
+    expect(catHit?.redirectTo).toBe('https://memes.example.com/memes/api/collections/cats/images/meow.png')
+    const dogHit = await findByQuery(ctx, config, service, '动物', undefined, 'dogs')
+    expect(dogHit?.redirectTo).toBe('https://memes.example.com/memes/api/collections/dogs/images/woof.png')
+    expect(await findByQuery(ctx, config, service, '布偶猫咪', undefined, 'dogs')).toBeNull()
+    expect(database.get).toHaveBeenCalledTimes(1)
+    expect(database.get).toHaveBeenCalledWith('chatluna_memes_images', {})
   })
 })
 

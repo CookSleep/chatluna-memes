@@ -13,13 +13,6 @@ export function toTrimmedString(value: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
 }
 
-export function toStringArray(value: unknown): string[] {
-  if (!Array.isArray(value)) return []
-  return value
-    .map((item) => (typeof item === 'string' ? item.trim() : ''))
-    .filter((item) => item.length > 0)
-}
-
 /** 去掉空项和超长项，忽略大小写去重，最多保留 maxItems 项。 */
 export function normalizeMetadataList(
   value: string[],

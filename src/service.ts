@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'crypto'
+import { constants as fsConstants } from 'fs'
 import fs from 'fs/promises'
 import path from 'path'
 import { Context, Service, Eval } from 'koishi'
@@ -6,18 +7,21 @@ import type { Settings } from './settings'
 import type { AIAnnotator } from './aiAnnotator'
 import {
   BACKFILL_CONCURRENCY,
-  DHASH_BITS,
   DHASH_WIDTH,
   DHASH_HEIGHT,
+  MAX_IMAGE_BYTES,
+  MAX_METADATA_ALIASES,
+  MAX_METADATA_TAGS,
+  MAX_METADATA_ITEM_LENGTH,
 } from './constants'
+import { downloadImage } from './download'
 import { sanitizeFilename } from './filename'
-import { mimeFromFilename } from './image-format'
+import { getExtFromMagicBytes, mimeFromFilename } from './image-format'
 import { parseJsonStringArray, normalizeMetadataList } from './utils'
 import { withStorageLock, removeWithRollback, unusedFilename } from './storage'
 import { groupSimilarImages } from './similarity'
 import { AnnotationQueue } from './annotation-queue'
 import { defineMetaTable, migrateLegacyData } from './migration'
-import { MAX_IMAGE_BYTES, MAX_METADATA_ALIASES, MAX_METADATA_TAGS, MAX_METADATA_ITEM_LENGTH } from './constants'
 import type { ImageMetadataPayload, ImageMetadataResult, CollectionPageQuery, CollectionResourcePage } from './console-rpc'
 
 /** 有限并发池，按顺序领取任务执行。 */
@@ -54,6 +58,19 @@ const IMAGE_EXTENSIONS = new Set([
 
 export function hashImageBuffer(buffer: Buffer): string {
   return createHash('sha256').update(buffer).digest('hex')
+}
+
+export const DUPLICATE_IMAGE_ERROR_CODE = 'DUPLICATE_IMAGE'
+
+function createDuplicateImageError(duplicate: string): Error & { code: string } {
+  return Object.assign(new Error(`图片已存在：${duplicate}`), { code: DUPLICATE_IMAGE_ERROR_CODE })
+}
+
+export function isDuplicateImageError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  if ((error as { code?: unknown }).code === DUPLICATE_IMAGE_ERROR_CODE) return true
+  const message = (error as { message?: unknown }).message
+  return typeof message === 'string' && (message.startsWith('Duplicate image') || message.startsWith('图片已存在：'))
 }
 
 let cachedSharp: any = undefined
@@ -129,8 +146,7 @@ export function isReservedPath(name: string): boolean {
   return RESERVED_PATHS.has(name) || name.includes('.')
 }
 
-const COLLECTION_NAME_REGEXP = /^[^\/\\?%*:|"<>.]+$/
-const ENDPOINT_NAME_REGEXP = /^[^\/\\?%*:|"<>.]+$/
+const SAFE_ROUTE_NAME_REGEXP = /^[^\/\\?%*:|"<>.]+$/
 
 export interface ApiEndpoint {
   id: string
@@ -225,6 +241,8 @@ interface ChatLunaMemesStagedImageRow {
 }
 
 const REMOVE_BATCH_SIZE = 500
+// $or 查询包含 local/external 双分支，单批 200 确保参数总量远低于 SQLite 999 上限。
+const QUERY_BATCH_SIZE = 200
 
 export interface ChatLunaMemesServiceOptions {
   settings: Settings
@@ -453,12 +471,18 @@ export class ChatLunaMemesService extends Service {
       }
 
       const existingImages = await this.ctx.database.get('chatluna_memes_images', { collection: colName })
-      const existingFilenames = new Set(existingImages.map((img) => img.filename))
-      const existingExternalValues = new Set(
-        existingImages.filter((img) => img.type === 'external').map((img) => img.value)
-      )
-      const existingIndices = new Set(existingImages.map((img) => img.index))
-      let maxIndex = existingImages.reduce((max, img) => Math.max(max, img.index), 0)
+      const existingByFilename = new Map<string, any>()
+      const existingNonExternalByFilename = new Map<string, any>()
+      const existingExternalValues = new Set<string>()
+      let maxIndex = 0
+      for (const img of existingImages) {
+        if (!existingByFilename.has(img.filename)) existingByFilename.set(img.filename, img)
+        if (img.type !== 'external' && !existingNonExternalByFilename.has(img.filename)) {
+          existingNonExternalByFilename.set(img.filename, img)
+        }
+        if (img.type === 'external') existingExternalValues.add(img.value)
+        if (img.index > maxIndex) maxIndex = img.index
+      }
 
       const physicalFilenames = new Set<string>()
       for (const filename of files) {
@@ -466,55 +490,63 @@ export class ChatLunaMemesService extends Service {
         let currentName = filename
 
         // 初始化重命名也必须避免覆盖已经存在的文件，并保留原记录标注。
-        const legacy = existingImages.find((img) => img.type !== 'external' && img.filename === filename)
+        const legacy = existingNonExternalByFilename.get(filename)
         if (safeName !== filename) {
-          const availableName = await unusedFilename(colDir, safeName, async (candidate) => existingFilenames.has(candidate))
+          const availableName = await unusedFilename(colDir, safeName, async (candidate) => existingByFilename.has(candidate))
           const oldPath = path.join(colDir, filename)
           const newPath = path.join(colDir, availableName)
-          await fs.copyFile(oldPath, newPath, (await import('fs')).constants.COPYFILE_EXCL)
+          await fs.copyFile(oldPath, newPath, fsConstants.COPYFILE_EXCL)
           try {
             await removeWithRollback(root, oldPath, async () => {
               if (legacy) await this.ctx.database.set('chatluna_memes_images', { id: legacy.id }, { filename: availableName, value: availableName, type: 'local' })
             })
           } catch (error) { await fs.unlink(newPath); throw error }
           currentName = availableName
-          if (legacy) { existingFilenames.delete(filename); Object.assign(legacy, { filename: currentName, value: currentName, type: 'local' }); existingFilenames.add(currentName) }
+          if (legacy) {
+            if (existingByFilename.get(filename) === legacy) existingByFilename.delete(filename)
+            existingNonExternalByFilename.delete(filename)
+            Object.assign(legacy, { filename: currentName, value: currentName, type: 'local' })
+            existingByFilename.set(currentName, legacy)
+            existingNonExternalByFilename.set(currentName, legacy)
+          }
         }
         physicalFilenames.add(currentName)
 
         // 更早版本的记录 type 可能不是 local，有本地文件时修正，否则 tagall 等只处理本地图片的操作会漏掉它们。
-        const existing = existingImages.find((img) => img.filename === currentName)
+        const existing = existingByFilename.get(currentName)
         if (existing) {
           if (existing.type !== 'external' && (existing.type !== 'local' || existing.value !== currentName)) {
+            const mime = this.getMimeByFilename(currentName)
             try {
               await this.ctx.database.set('chatluna_memes_images', { id: existing.id }, {
                 type: 'local',
                 value: currentName,
-                mime: this.getMimeByFilename(currentName),
+                mime,
               })
+              Object.assign(existing, { type: 'local', value: currentName, mime })
             } catch {}
           }
           continue
         }
 
-        if (!existingFilenames.has(currentName)) {
-          const index = ++maxIndex
-          try {
-            await this.ctx.database.create('chatluna_memes_images', {
-              id: randomUUID(),
-              collection: colName,
-              index,
-              filename: currentName,
-              type: 'local',
-              value: currentName,
-              mime: this.getMimeByFilename(currentName),
-              hash: '',
-              perceptual_hash: '',
-              created_at: new Date(),
-            })
-            existingFilenames.add(currentName)
-          } catch {}
+        const index = ++maxIndex
+        const row = {
+          id: randomUUID(),
+          collection: colName,
+          index,
+          filename: currentName,
+          type: 'local',
+          value: currentName,
+          mime: this.getMimeByFilename(currentName),
+          hash: '',
+          perceptual_hash: '',
+          created_at: new Date(),
         }
+        try {
+          await this.ctx.database.create('chatluna_memes_images', row)
+          existingByFilename.set(currentName, row)
+          existingNonExternalByFilename.set(currentName, row)
+        } catch {}
       }
 
       const filesSet = physicalFilenames
@@ -553,7 +585,6 @@ export class ChatLunaMemesService extends Service {
               created_at: new Date(),
             })
             existingExternalValues.add(link)
-            existingIndices.add(index)
           }
         }
         await fs.rm(linksFile, { force: true })
@@ -647,28 +678,28 @@ export class ChatLunaMemesService extends Service {
 
   private async backfillImagesFingerprints() {
     const images = await this.ctx.database.get('chatluna_memes_images', {
+      type: 'local',
       $or: [
         { hash: '' },
         { hash: { $exists: false } },
         { perceptual_hash: '' },
-        { perceptual_hash: { $exists: false } }
-      ]
+        { perceptual_hash: { $exists: false } },
+      ],
     })
     let updated = 0
     await mapPool(images, BACKFILL_CONCURRENCY, async (row) => {
       if (row.hash && row.perceptual_hash) return
       const buffer = await this.getImageRowBuffer(row)
-      if (!buffer) {
-        if (!row.hash || row.perceptual_hash === undefined) {
-          await this.ctx.database.set('chatluna_memes_images', { id: row.id }, {
-            hash: row.hash || '',
-            perceptual_hash: row.perceptual_hash || '',
-          })
-          updated++
-        }
-        return
+      if (!buffer) return
+      const fingerprints = await this.getImageFingerprints(buffer)
+      if (!fingerprints.hash) return
+      const next = {
+        hash: fingerprints.hash,
+        perceptual_hash: fingerprints.perceptual_hash || row.perceptual_hash || '',
       }
-      await this.ctx.database.set('chatluna_memes_images', { id: row.id }, await this.getImageFingerprints(buffer))
+      // SVG 等格式无法计算感知哈希时，避免每次启动重复写入相同值。
+      if (next.hash === row.hash && next.perceptual_hash === (row.perceptual_hash || '')) return
+      await this.ctx.database.set('chatluna_memes_images', { id: row.id }, next)
       updated++
     })
     if (updated > 0) {
@@ -682,32 +713,37 @@ export class ChatLunaMemesService extends Service {
         { hash: '' },
         { hash: { $exists: false } },
         { perceptual_hash: '' },
-        { perceptual_hash: { $exists: false } }
-      ]
+        { perceptual_hash: { $exists: false } },
+      ],
     })
     let updated = 0
     await mapPool(stagedRows, BACKFILL_CONCURRENCY, async (row) => {
       if (row.hash && row.perceptual_hash) return
+      let buffer: Buffer
       try {
-        const buffer = await fs.readFile(this.resolveStagedImagePath(row.filename))
-        await this.ctx.database.set('chatluna_memes_staged_images', { id: row.id }, await this.getImageFingerprints(buffer))
-        updated++
+        buffer = await fs.readFile(this.resolveStagedImagePath(row.filename))
       } catch {
-        await this.ctx.database.set('chatluna_memes_staged_images', { id: row.id }, {
-          hash: row.hash || '',
-          perceptual_hash: row.perceptual_hash || '',
-        })
-        updated++
+        return
       }
+      const fingerprints = await this.getImageFingerprints(buffer)
+      if (!fingerprints.hash) return
+      const next = {
+        hash: fingerprints.hash,
+        perceptual_hash: fingerprints.perceptual_hash || row.perceptual_hash || '',
+      }
+      if (next.hash === row.hash && next.perceptual_hash === (row.perceptual_hash || '')) return
+      await this.ctx.database.set('chatluna_memes_staged_images', { id: row.id }, next)
+      updated++
     })
     if (updated > 0) {
       this.ctx.logger('chatluna-memes').debug(`backfillStagedFingerprints updated ${updated} rows`)
     }
   }
 
-  async getDuplicateImageByHash(
+  private async findDuplicateImageByHash(
     hash: string,
-    options: { includeStaged?: boolean; includeImages?: boolean; ignoreStagedId?: string; collection?: string } = {}
+    options: { includeStaged?: boolean; includeImages?: boolean; ignoreStagedId?: string; collection?: string },
+    cleanupMissing: boolean
   ): Promise<string | null> {
     if (!hash) return null
 
@@ -724,7 +760,9 @@ export class ChatLunaMemesService extends Service {
           return `待审区/${staged.original_name || staged.filename}`
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-          await this.ctx.database.remove('chatluna_memes_staged_images', { id: staged.id })
+          if (cleanupMissing) {
+            await this.ctx.database.remove('chatluna_memes_staged_images', { id: staged.id })
+          }
         }
       }
     }
@@ -743,8 +781,10 @@ export class ChatLunaMemesService extends Service {
             return `${image.collection}/${image.filename}`
           } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-            await this.ctx.database.remove('chatluna_memes_images', { id: image.id })
-            this.notifyImagesChanged()
+            if (cleanupMissing) {
+              await this.ctx.database.remove('chatluna_memes_images', { id: image.id })
+              this.notifyImagesChanged()
+            }
           }
         } else {
           return `${image.collection}/${image.filename}`
@@ -753,6 +793,14 @@ export class ChatLunaMemesService extends Service {
     }
 
     return null
+  }
+
+  async getDuplicateImageByHash(
+    hash: string,
+    options: { includeStaged?: boolean; includeImages?: boolean; ignoreStagedId?: string; collection?: string } = {}
+  ): Promise<string | null> {
+    // 公开查重可能在不持锁路径调用，禁止顺手删库以免在改名或移图窗口期误删有效记录。
+    return this.findDuplicateImageByHash(hash, options, false)
   }
 
   private async getExistingImageRowByHash(hash: string, collectionName: string): Promise<any | null> {
@@ -809,22 +857,40 @@ export class ChatLunaMemesService extends Service {
     }
   }
   private isValidCollectionName(name: string): boolean {
-    return !!name && COLLECTION_NAME_REGEXP.test(name) && !isReservedPath(name)
+    return !!name && SAFE_ROUTE_NAME_REGEXP.test(name) && !isReservedPath(name)
   }
 
   private ensureCollectionName(name: string) {
-    if (!this.isValidCollectionName(name)) {
-      throw new Error('Invalid collection name: special characters like /\\?%*:|"<>. are not allowed.')
+    if (!name || !SAFE_ROUTE_NAME_REGEXP.test(name)) {
+      throw new Error('表情包名称无效，不能包含 /\\?%*:|"<>. 等特殊字符')
+    }
+    if (isReservedPath(name)) {
+      throw new Error('表情包名称不能使用系统保留路径')
     }
   }
 
   private ensureEndpointName(name: string) {
-    if (!name || !ENDPOINT_NAME_REGEXP.test(name)) {
-      throw new Error('Invalid endpoint name: special characters like /\\?%*:|"<>. are not allowed.')
+    if (!name || !SAFE_ROUTE_NAME_REGEXP.test(name)) {
+      throw new Error('外部图源名称无效，不能包含 /\\?%*:|"<>. 等特殊字符')
     }
     if (isReservedPath(name)) {
-      throw new Error('Endpoint name is a reserved path.')
+      throw new Error('外部图源名称不能使用系统保留路径')
     }
+  }
+
+  private validateEndpointUrl(raw: string): string {
+    const url = raw.trim()
+    if (!url) throw new Error('请输入外部图源地址')
+    let parsed: URL
+    try {
+      parsed = new URL(url)
+    } catch {
+      throw new Error('外部图源地址格式无效，仅支持 http:// 或 https:// 链接')
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('外部图源地址仅支持 http:// 或 https:// 协议')
+    }
+    return url
   }
 
   private getCollectionDir(collectionName: string) {
@@ -926,7 +992,7 @@ export class ChatLunaMemesService extends Service {
   private async createCollectionUnlocked(collectionName: string): Promise<boolean> {
     this.ensureCollectionName(collectionName)
     if (await this.getEndpointByName(collectionName)) {
-      throw new Error(`Collection name conflicts with existing endpoint: ${collectionName}`)
+      throw new Error(`「${collectionName}」已被外部图源占用`)
     }
     const dir = this.getCollectionDir(collectionName)
     try {
@@ -1011,8 +1077,8 @@ export class ChatLunaMemesService extends Service {
     const image = rows[0]
     if (image.type === 'external') {
       try {
-        const buffer = await this.ctx.http.get<ArrayBuffer>(image.value, { responseType: 'arraybuffer' })
-        return { buffer: Buffer.from(buffer), mime: image.mime }
+        const buffer = await downloadImage(this.ctx, image.value, MAX_IMAGE_BYTES)
+        return { buffer, mime: image.mime }
       } catch {
         return null
       }
@@ -1043,7 +1109,7 @@ export class ChatLunaMemesService extends Service {
   private async addLinksToCollectionUnlocked(collectionName: string, links: string[]): Promise<number> {
     this.ensureCollectionName(collectionName)
     if (!(await this.collectionExists(collectionName))) {
-      throw new Error(`Collection not found: ${collectionName}`)
+      throw new Error(`表情包不存在：${collectionName}`)
     }
 
     const normalized = links
@@ -1104,6 +1170,14 @@ export class ChatLunaMemesService extends Service {
     return true
   }
 
+  private mergeMetadataJson(a: string, b: string, max: number): string {
+    return JSON.stringify(normalizeMetadataList(
+      [...parseJsonStringArray(a), ...parseJsonStringArray(b)],
+      max,
+      MAX_METADATA_ITEM_LENGTH,
+    ))
+  }
+
   /** 把外链连同标注移到另一个表情包；目标已有同一外链时合并两边的标注。 */
   async moveLinkToCollection(sourceCollection: string, targetCollection: string, link: string): Promise<boolean> {
     return withStorageLock(this.getStorageRoot(), async () => {
@@ -1115,12 +1189,9 @@ export class ChatLunaMemesService extends Service {
       if (!row) return false
       const [existing] = await this.ctx.database.get('chatluna_memes_images', { collection: targetCollection, value: link, type: 'external' })
       if (existing) {
-        const merge = (a: string, b: string, max: number) => JSON.stringify(normalizeMetadataList(
-          [...parseJsonStringArray(a), ...parseJsonStringArray(b)], max, MAX_METADATA_ITEM_LENGTH,
-        ))
         await this.ctx.database.set('chatluna_memes_images', { id: existing.id }, {
-          aliases: merge(existing.aliases, row.aliases, MAX_METADATA_ALIASES),
-          tags: merge(existing.tags, row.tags, MAX_METADATA_TAGS),
+          aliases: this.mergeMetadataJson(existing.aliases, row.aliases, MAX_METADATA_ALIASES),
+          tags: this.mergeMetadataJson(existing.tags, row.tags, MAX_METADATA_TAGS),
         })
         await this.ctx.database.remove('chatluna_memes_images', { id: row.id })
       } else {
@@ -1159,7 +1230,40 @@ export class ChatLunaMemesService extends Service {
   }
 
   private isAvifBuffer(buffer: Buffer): boolean {
-    return buffer.length >= 12 && buffer.toString('ascii', 4, 12) === 'ftypavif'
+    if (buffer.length < 12 || buffer.toString('ascii', 4, 8) !== 'ftyp') return false
+    const brand = buffer.toString('ascii', 8, 12)
+    return brand === 'avif' || brand === 'avis'
+  }
+
+  private isAllowedImageBuffer(buffer: Buffer, ext: string): boolean {
+    if (ext === '.svg') {
+      const head = buffer.subarray(0, 2048).toString('utf8').replace(/^\uFEFF/, '').trimStart()
+      return /^(?:<\?xml[\s\S]*?\?>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!DOCTYPE\s+svg[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(head)
+    }
+    if (ext === '.tif' || ext === '.tiff') {
+      if (buffer.length < 4) return false
+      const magic4 = buffer.toString('ascii', 0, 4)
+      return magic4 === 'II*\0' || magic4 === 'MM\0*'
+    }
+    if (ext === '.psd') {
+      return buffer.length >= 4 && buffer.toString('ascii', 0, 4) === '8BPS'
+    }
+    return !!getExtFromMagicBytes(buffer)
+  }
+
+  private validateLocalImageInput(buffer: Buffer, originalName?: string, extHint?: string): string {
+    if (!buffer.length || buffer.length > MAX_IMAGE_BYTES) {
+      throw new Error('图片大小无效，单张图片不能超过 50MB')
+    }
+    const rawExt = (path.parse(originalName ?? '').ext || (extHint ? `.${extHint}` : '') || '.png').toLowerCase()
+    const finalExt = rawExt === '.jpeg' ? '.jpg' : rawExt
+    if (this.isAvifBuffer(buffer) || finalExt === '.avif') {
+      throw new Error('暂不支持 AVIF 图片，请先转为 JPG、PNG、GIF 或 WEBP')
+    }
+    if (!IMAGE_EXTENSIONS.has(finalExt) || !this.isAllowedImageBuffer(buffer, finalExt)) {
+      throw new Error('不支持的图片格式或文件内容无效')
+    }
+    return finalExt
   }
 
   private buildStagedFilename(originalName: string | undefined, extHint: string | undefined): string {
@@ -1183,29 +1287,28 @@ export class ChatLunaMemesService extends Service {
 
 
   async addLocalImageBuffer(collectionName: string, buffer: Buffer, originalName?: string, extHint?: string): Promise<{ id: string; filename: string; created?: boolean }> {
-    return withStorageLock(this.getStorageRoot(), () => this.addLocalImageBufferUnlocked(collectionName, buffer, originalName, extHint))
+    this.ensureCollectionName(collectionName)
+    const finalExt = this.validateLocalImageInput(buffer, originalName, extHint)
+    // 在获取全局存储锁前计算指纹，避免图像解码阻塞其他写操作。
+    const fingerprints = await this.getImageFingerprints(buffer)
+    return withStorageLock(this.getStorageRoot(), () => this.addLocalImageBufferUnlocked(collectionName, buffer, originalName, extHint, fingerprints, finalExt))
   }
 
   private async addLocalImageBufferUnlocked(
     collectionName: string,
     buffer: Buffer,
     originalName?: string,
-    extHint?: string
+    extHint?: string,
+    precomputedFingerprints?: { hash: string; perceptual_hash: string },
+    validatedExt?: string
   ): Promise<{ id: string; filename: string; created?: boolean }> {
     this.ensureCollectionName(collectionName)
     if (!(await this.collectionExists(collectionName))) {
-      throw new Error(`Collection not found: ${collectionName}`)
+      throw new Error(`表情包不存在：${collectionName}`)
     }
 
-    if (!buffer.length || buffer.length > MAX_IMAGE_BYTES) {
-      throw new Error('Invalid image payload: maximum size is 50MB')
-    }
-
-    const rawExt = (path.parse(originalName ?? '').ext || (extHint ? `.${extHint}` : '') || '.png').toLowerCase()
-    const finalExt = rawExt === '.jpeg' ? '.jpg' : rawExt
-    if (!IMAGE_EXTENSIONS.has(finalExt)) throw new Error('Unsupported image format')
-
-    const fingerprints = await this.getImageFingerprints(buffer)
+    const finalExt = validatedExt || this.validateLocalImageInput(buffer, originalName, extHint)
+    const fingerprints = precomputedFingerprints || await this.getImageFingerprints(buffer)
     const duplicate = await this.getExistingImageRowByHash(fingerprints.hash, collectionName)
     if (duplicate) return { id: duplicate.id, filename: duplicate.filename, created: false }
     const maxImg = await this.ctx.database.get('chatluna_memes_images', { collection: collectionName }, { limit: 1, sort: { index: 'desc' } })
@@ -1221,18 +1324,18 @@ export class ChatLunaMemesService extends Service {
     await fs.writeFile(destination, buffer, { flag: 'wx' })
     try {
       await this.ctx.database.create('chatluna_memes_images', {
-      id,
-      collection: collectionName,
-      index,
-      filename: finalName,
-      type: 'local',
-      value: finalName,
-      mime: this.getMimeByFilename(finalName),
-      ...fingerprints,
-      aliases: '[]',
-      tags: '[]',
-      created_at: new Date(),
-    })
+        id,
+        collection: collectionName,
+        index,
+        filename: finalName,
+        type: 'local',
+        value: finalName,
+        mime: this.getMimeByFilename(finalName),
+        ...fingerprints,
+        aliases: '[]',
+        tags: '[]',
+        created_at: new Date(),
+      })
     } catch (error) {
       await fs.unlink(destination)
       throw error
@@ -1248,21 +1351,68 @@ export class ChatLunaMemesService extends Service {
     this.ensureCollectionName(collectionName)
     const limit = Math.max(1, Math.min(100, Math.floor(Number(input.limit) || 24)))
     const offset = Math.max(0, Math.floor(Number(input.offset) || 0))
-    if (!Number.isFinite(offset)) throw new Error('Invalid page offset')
-    const query: any = { collection: collectionName }
-    if (input.type === 'local' || input.type === 'external') query.type = input.type
-    const conditions: any[] = []
+    if (!Number.isFinite(offset)) throw new Error('无效的分页偏移量')
+    const baseQuery: any = { collection: collectionName }
+    if (input.type === 'local' || input.type === 'external') baseQuery.type = input.type
+    let selected: string[] | undefined
     if (input.selected !== undefined) {
-      if (!Array.isArray(input.selected) || input.selected.length > 5000 || input.selected.some((item) => typeof item !== 'string')) throw new Error('Invalid selection')
-      if (!input.selected.length) return { items: [], total: 0, offset, limit }
-      // 前端用本地图片的文件名、外链的地址作为选择标识。
-      conditions.push({ $or: [{ type: 'local', filename: input.selected }, { type: 'external', value: input.selected }] })
+      if (!Array.isArray(input.selected) || input.selected.length > 5000 || input.selected.some((item) => typeof item !== 'string')) throw new Error('无效的选中列表')
+      selected = Array.from(new Set(input.selected))
+      if (!selected.length) return { items: [], total: 0, offset, limit }
     }
     const search = typeof input.search === 'string' ? input.search.trim().slice(0, 200) : ''
-    if (search) {
-      const pattern = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')
-      conditions.push({ $or: [{ filename: { $regex: pattern } }, { value: { $regex: pattern } }] })
+    const searchCondition = search
+      ? { $or: [{ filename: { $regex: new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') } }, { value: { $regex: new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') } }] }
+      : null
+
+    const mapPageItem = (row: any) => ({
+      id: row.id,
+      type: (row.type === 'external' ? 'external' : 'local') as 'local' | 'external',
+      filename: row.filename,
+      value: row.type === 'external' ? row.value : row.filename,
+      tags: parseJsonStringArray(row.tags),
+      aliases: parseJsonStringArray(row.aliases),
+    })
+
+    const buildSelectedCondition = (list: string[]) => {
+      if (input.type === 'local') return { filename: list }
+      if (input.type === 'external') return { value: list }
+      // 前端用本地图片的文件名、外链的地址作为选择标识。
+      return { $or: [{ type: 'local', filename: list }, { type: 'external', value: list }] }
     }
+
+    // SQLite 驱动（sql.js）单条大 IN 查询会在 wasm 里越界崩溃，超过阈值时分批查询。
+    if (selected && selected.length > QUERY_BATCH_SIZE) {
+      const matchedMap = new Map<string, any>()
+      for (let i = 0; i < selected.length; i += QUERY_BATCH_SIZE) {
+        const batch = selected.slice(i, i + QUERY_BATCH_SIZE)
+        const conditions: any[] = [buildSelectedCondition(batch)]
+        if (searchCondition) conditions.push(searchCondition)
+        const batchQuery: any = { ...baseQuery }
+        if (conditions.length === 1) Object.assign(batchQuery, conditions[0])
+        else batchQuery.$and = conditions
+        const batchRows = await this.ctx.database.get('chatluna_memes_images', batchQuery)
+        for (const row of batchRows) matchedMap.set(row.id, row)
+      }
+      const direction = input.sort === 'nameDesc' ? -1 : 1
+      const compareCodePoint = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+      const matched = Array.from(matchedMap.values()).sort((a, b) => {
+        const byName = compareCodePoint(String(a.filename), String(b.filename))
+        if (byName) return byName * direction
+        return compareCodePoint(String(a.id), String(b.id))
+      })
+      return {
+        total: matched.length,
+        offset,
+        limit,
+        items: matched.slice(offset, offset + limit).map(mapPageItem),
+      }
+    }
+
+    const query: any = { ...baseQuery }
+    const conditions: any[] = []
+    if (selected) conditions.push(buildSelectedCondition(selected))
+    if (searchCondition) conditions.push(searchCondition)
     if (conditions.length === 1) Object.assign(query, conditions[0])
     else if (conditions.length) query.$and = conditions
     const total = await this.ctx.database.eval('chatluna_memes_images', (row) => Eval.count(row.id), query)
@@ -1271,11 +1421,7 @@ export class ChatLunaMemesService extends Service {
     })
     return {
       total, offset, limit,
-      items: rows.map((row) => ({
-        id: row.id, type: row.type === 'external' ? 'external' : 'local', filename: row.filename,
-        value: row.type === 'external' ? row.value : row.filename,
-        tags: parseJsonStringArray(row.tags), aliases: parseJsonStringArray(row.aliases),
-      })),
+      items: rows.map(mapPageItem),
     }
   }
 
@@ -1325,27 +1471,33 @@ export class ChatLunaMemesService extends Service {
 
 
   async addStagedImageBuffer(buffer: Buffer, originalName?: string, source = 'filter', reason = ''): Promise<StagedImageInfo> {
-    return withStorageLock(this.getStorageRoot(), () => this.addStagedImageBufferUnlocked(buffer, originalName, source, reason))
+    if (!buffer.length || buffer.length > MAX_IMAGE_BYTES) {
+      throw new Error('图片大小无效，单张图片不能超过 50MB')
+    }
+    const rawExt = path.extname(originalName ?? '').toLowerCase()
+    const normalizedExt = rawExt === '.jpeg' ? '.jpg' : rawExt
+    if (this.isAvifBuffer(buffer) || normalizedExt === '.avif') {
+      throw new Error('暂不支持将 AVIF 图片放入待审区，请先转为 JPG、PNG、GIF 或 WEBP')
+    }
+    const checkExt = IMAGE_EXTENSIONS.has(normalizedExt) ? normalizedExt : '.png'
+    if (!this.isAllowedImageBuffer(buffer, checkExt)) {
+      throw new Error('不支持的图片格式或文件内容无效')
+    }
+    // 在获取全局存储锁前计算指纹，避免图像解码阻塞其他写操作。
+    const fingerprints = await this.getImageFingerprints(buffer)
+    return withStorageLock(this.getStorageRoot(), () => this.addStagedImageBufferUnlocked(buffer, originalName, source, reason, fingerprints))
   }
 
   private async addStagedImageBufferUnlocked(
     buffer: Buffer,
-    originalName?: string,
-    source = 'filter',
-    reason = ''
+    originalName: string | undefined,
+    source: string,
+    reason: string,
+    fingerprints: { hash: string; perceptual_hash: string }
   ): Promise<StagedImageInfo> {
-    if (!buffer.length || buffer.length > MAX_IMAGE_BYTES) {
-      throw new Error('Invalid image payload: maximum size is 50MB')
-    }
-
-    if (this.isAvifBuffer(buffer) || path.extname(originalName ?? '').toLowerCase() === '.avif') {
-      throw new Error('AVIF images are not staged. Convert to JPG/PNG/GIF/WEBP first.')
-    }
-
-    const fingerprints = await this.getImageFingerprints(buffer)
-    const duplicate = await this.getDuplicateImageByHash(fingerprints.hash, { includeStaged: true, includeImages: true })
+    const duplicate = await this.findDuplicateImageByHash(fingerprints.hash, { includeStaged: true, includeImages: true }, true)
     if (duplicate) {
-      throw new Error('Duplicate image already exists: ' + duplicate)
+      throw createDuplicateImageError(duplicate)
     }
 
     const extHint = path.parse(originalName ?? '').ext.replace('.', '') || undefined
@@ -1415,13 +1567,15 @@ export class ChatLunaMemesService extends Service {
     return withStorageLock(this.getStorageRoot(), () => this.deleteStagedImageUnlocked(id))
   }
 
+  private async deleteStagedImageRowUnlocked(row: ChatLunaMemesStagedImageRow): Promise<void> {
+    await removeWithRollback(this.getStorageRoot(), this.resolveStagedImagePath(row.filename),
+      () => this.ctx.database.remove('chatluna_memes_staged_images', { id: row.id }))
+  }
+
   private async deleteStagedImageUnlocked(id: string): Promise<boolean> {
     const rows = await this.ctx.database.get('chatluna_memes_staged_images', { id })
     if (!rows.length) return false
-    const row = rows[0] as ChatLunaMemesStagedImageRow
-
-    await removeWithRollback(this.getStorageRoot(), this.resolveStagedImagePath(row.filename),
-      () => this.ctx.database.remove('chatluna_memes_staged_images', { id }))
+    await this.deleteStagedImageRowUnlocked(rows[0] as ChatLunaMemesStagedImageRow)
     return true
   }
 
@@ -1437,7 +1591,10 @@ export class ChatLunaMemesService extends Service {
     if (!expired.length) return 0
 
     let deleted = 0
-    for (const row of expired) if (await this.deleteStagedImageUnlocked(row.id)) deleted++
+    for (const row of expired) {
+      await this.deleteStagedImageRowUnlocked(row as ChatLunaMemesStagedImageRow)
+      deleted++
+    }
     return deleted
   }
 
@@ -1451,7 +1608,10 @@ export class ChatLunaMemesService extends Service {
     if (!rows.length) return 0
 
     let deleted = 0
-    for (const row of rows) if (await this.deleteStagedImageUnlocked(row.id)) deleted++
+    for (const row of rows) {
+      await this.deleteStagedImageRowUnlocked(row as ChatLunaMemesStagedImageRow)
+      deleted++
+    }
     return deleted
   }
 
@@ -1463,22 +1623,29 @@ export class ChatLunaMemesService extends Service {
   private async promoteStagedImageUnlocked(id: string, collectionName: string): Promise<string | null> {
     this.ensureCollectionName(collectionName)
     if (!(await this.collectionExists(collectionName))) {
-      throw new Error(`Collection not found: ${collectionName}`)
+      throw new Error(`表情包不存在：${collectionName}`)
     }
 
     const rows = await this.ctx.database.get('chatluna_memes_staged_images', { id })
     if (!rows.length) return null
     const row = rows[0] as ChatLunaMemesStagedImageRow
-    const staged = await this.getStagedImageBuffer(id)
-    if (!staged) return null
+    let buffer: Buffer
+    try {
+      buffer = await fs.readFile(this.resolveStagedImagePath(row.filename))
+    } catch {
+      return null
+    }
 
     // 写入表情包成功后才删除待审区图片；中途失败则撤销本次新建的图片。
-    let savedResult: any
+    let savedResult: { id: string; filename: string; created?: boolean } | undefined
     try {
       const originalName = this.isImageFile(row.original_name) ? row.original_name : row.filename
-      savedResult = await this.addLocalImageBufferUnlocked(collectionName, staged.buffer, originalName)
+      const precomputed = row.hash && row.perceptual_hash
+        ? { hash: row.hash, perceptual_hash: row.perceptual_hash }
+        : undefined
+      savedResult = await this.addLocalImageBufferUnlocked(collectionName, buffer, originalName, undefined, precomputed)
 
-      await this.deleteStagedImageUnlocked(id)
+      await this.deleteStagedImageRowUnlocked(row)
     } catch (error) {
       if (savedResult?.created) {
         await this.deleteImageFromCollectionUnlocked(collectionName, savedResult.filename)
@@ -1489,7 +1656,7 @@ export class ChatLunaMemesService extends Service {
 
     const saved = savedResult.filename
 
-    if (this.autoAnnotate) {
+    if (savedResult.created && this.autoAnnotate) {
       void this.queueAnnotation([{
         id: savedResult.id,
         collection: collectionName,
@@ -1564,18 +1731,57 @@ export class ChatLunaMemesService extends Service {
 
     if (sourceCollection === targetCollection) return safeName
     if (image.type !== 'local') return null
+    const sourcePath = path.join(this.getCollectionDir(sourceCollection), safeName)
+    let imageHash: string = image.hash || ''
+    if (!imageHash) {
+      try {
+        imageHash = hashImageBuffer(await fs.readFile(sourcePath))
+      } catch {}
+    }
+
+    // 目标表情包已有同哈希图片时，合并两边的标注并移除源文件，避免产生同合集重复图。
+    const existing = imageHash ? await this.getExistingImageRowByHash(imageHash, targetCollection) : null
+    if (existing) {
+      const prevAliases = existing.aliases ?? '[]'
+      const prevTags = existing.tags ?? '[]'
+      const mergedAliases = this.mergeMetadataJson(existing.aliases, image.aliases, MAX_METADATA_ALIASES)
+      const mergedTags = this.mergeMetadataJson(existing.tags, image.tags, MAX_METADATA_TAGS)
+      await removeWithRollback(this.getStorageRoot(), sourcePath, async () => {
+        await this.ctx.database.set('chatluna_memes_images', { id: existing.id }, {
+          aliases: mergedAliases,
+          tags: mergedTags,
+        })
+        try {
+          await this.ctx.database.remove('chatluna_memes_images', { id: image.id })
+        } catch (error) {
+          try {
+            await this.ctx.database.set('chatluna_memes_images', { id: existing.id }, {
+              aliases: prevAliases,
+              tags: prevTags,
+            })
+          } catch (rollbackError) {
+            this.ctx.logger('chatluna-memes').warn(`回滚目标图片 ${existing.id} 标注失败:`, rollbackError)
+            this.notifyImagesChanged()
+          }
+          throw error
+        }
+      })
+      this.notifyImagesChanged()
+      return existing.filename
+    }
+
     const maxImg = await this.ctx.database.get('chatluna_memes_images', { collection: targetCollection }, { limit: 1, sort: { index: 'desc' } })
     const targetIndex = maxImg.length ? maxImg[0].index + 1 : 1
     const targetFilename = await this.deduplicateDatabaseFilename(targetCollection, safeName)
-    const sourcePath = path.join(this.getCollectionDir(sourceCollection), safeName)
     const targetPath = path.join(this.getCollectionDir(targetCollection), targetFilename)
-    await fs.copyFile(sourcePath, targetPath, (await import('fs')).constants.COPYFILE_EXCL)
+    await fs.copyFile(sourcePath, targetPath, fsConstants.COPYFILE_EXCL)
     try {
       await removeWithRollback(this.getStorageRoot(), sourcePath, () => this.ctx.database.set('chatluna_memes_images', { id: image.id }, {
         collection: targetCollection,
         index: targetIndex,
         filename: targetFilename,
         value: targetFilename,
+        ...(!image.hash && imageHash ? { hash: imageHash } : {}),
       }))
     } catch (error) {
       await fs.unlink(targetPath)
@@ -1689,14 +1895,12 @@ export class ChatLunaMemesService extends Service {
 
   private async addEndpointUnlocked(input: ApiEndpointInput): Promise<string> {
     this.ensureEndpointName(input.name)
-    if (!input.url) {
-      throw new Error('Endpoint URL is required.')
-    }
+    const url = this.validateEndpointUrl(input.url || '')
     if (await this.getEndpointByName(input.name)) {
-      throw new Error(`Endpoint already exists: ${input.name}`)
+      throw new Error(`已经有叫「${input.name}」的外部图源了`)
     }
     if (await this.collectionExists(input.name)) {
-      throw new Error(`Endpoint name conflicts with existing collection: ${input.name}`)
+      throw new Error(`「${input.name}」已被表情包占用`)
     }
 
     const id = randomUUID()
@@ -1706,7 +1910,7 @@ export class ChatLunaMemesService extends Service {
       name: input.name,
       group: input.group || '默认分组',
       description: input.description || '',
-      url: input.url,
+      url,
       method: 'redirect',
       url_construction: 'normal',
       model_name: '',
@@ -1741,7 +1945,7 @@ export class ChatLunaMemesService extends Service {
     }
     if (input.group !== undefined) payload.group = input.group || '默认分组'
     if (input.description !== undefined) payload.description = input.description || ''
-    if (input.url !== undefined) payload.url = input.url
+    if (input.url !== undefined) payload.url = this.validateEndpointUrl(input.url)
     payload.method = 'redirect'
     payload.url_construction = 'normal'
     payload.model_name = ''
