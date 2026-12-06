@@ -1,0 +1,67 @@
+/*
+ * ChatLuna V2 WebUI / shadcn 宿主主题映射与布局样式。
+ * 与业务样式 dashboard.css 分离，便于多宿主只替换本文件。
+ */
+
+/* 页面与挂在 body 下的弹窗共用 ChatLuna WebUI 的主题。 */
+.cm-theme {
+  --cm-bg: var(--background);
+  --cm-surface: var(--card);
+  --cm-surface-2: var(--secondary);
+  --cm-sunken: var(--muted);
+  --cm-hover: var(--accent);
+  --cm-border: var(--border);
+  --cm-border-strong: var(--input);
+  --cm-text: var(--foreground);
+  --cm-text-2: var(--muted-foreground);
+  --cm-text-3: var(--muted-foreground);
+  --cm-primary: var(--primary);
+  --cm-primary-hover: color-mix(in oklab, var(--primary), var(--primary-foreground) 14%);
+  --cm-primary-soft: color-mix(in oklab, var(--primary) 10%, var(--background));
+  --cm-on-primary: var(--primary-foreground);
+  --cm-danger: var(--destructive);
+  --cm-success: light-dark(#187447, #74c99b);
+  --cm-warning: light-dark(#895600, #e6ba77);
+  --cm-danger-soft: color-mix(in oklab, var(--destructive) 10%, var(--background));
+  --cm-success-soft: color-mix(in oklab, var(--cm-success) 10%, var(--background));
+  --cm-warning-soft: color-mix(in oklab, var(--cm-warning) 10%, var(--background));
+  --cm-overlay: linear-gradient(var(--scrim-from), var(--scrim-to));
+  --cm-shadow-sm: 0 1px 2px rgb(0 0 0 / 6%);
+  --cm-shadow: 0 2px 6px rgb(0 0 0 / 8%);
+  --cm-shadow-lg: 0 8px 24px rgb(0 0 0 / 14%), 0 0 0 1px var(--border);
+  --cm-checker: var(--background);
+  --cm-checker-2: var(--muted);
+  --cm-bar-bg: var(--popover);
+  --cm-bar-fg: var(--popover-foreground);
+  --cm-bar-muted: var(--muted-foreground);
+  --cm-bar-hover: var(--accent);
+  --cm-bar-danger: var(--destructive);
+  --cm-radius: var(--radius);
+  --cm-radius-sm: calc(var(--radius) - 2px);
+  --cm-font-mono: var(--font-mono, ui-monospace, monospace);
+  color: var(--foreground);
+  color-scheme: light;
+}
+.dark .cm-theme { color-scheme: dark; }
+
+/* ChatLuna WebUI 宿主容器、顶栏与滚动区 */
+.cm-webui-root { height: 100%; min-height: 0; }
+.cm-page-header { padding: var(--page-gutter) var(--page-gutter) 12px; background: var(--glass-page); backdrop-filter: blur(var(--glass-blur)); }
+.cm-page {
+  height: 100%;
+  position: relative;
+  background: var(--cm-bg);
+  display: flex;
+  flex-direction: column;
+}
+.cm-page .cm-scroll { flex: 1; min-height: 0; overflow: auto; }
+
+/* 侧栏由宿主渲染，使用原贴纸轮廓并跟随侧栏文字颜色。 */
+a[href$="/manage-memes"] > svg.lucide-sticker {
+  background-color: currentColor;
+  mask: url('../../docs/icon.svg?inline') center / contain no-repeat;
+}
+
+a[href$="/manage-memes"] > svg.lucide-sticker > * {
+  visibility: hidden;
+}

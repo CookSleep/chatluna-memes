@@ -56,6 +56,6 @@
 }
 .cm-select-option[data-selected] { font-weight: 600; }
 .cm-select-option[data-highlighted] { background: var(--accent); color: var(--accent-foreground); }
-.cm-select-option small { color: var(--muted-foreground); white-space: nowrap; }
+.cm-select-option .cm-badge { flex-shrink: 0; }
 .cm-select-search { flex-shrink: 0; padding: .375rem .625rem; margin-bottom: .25rem; }
 .cm-select-empty:not(:empty) { color: var(--muted-foreground); padding: .625rem; }

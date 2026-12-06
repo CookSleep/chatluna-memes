@@ -8,7 +8,7 @@
           <button v-if="stagedImages.length" type="button" class="cm-btn is-danger-soft" @click="confirmDeleteAllStagedImages"><Icon name="trash" />全部清空</button>
         </div>
       </div>
-      <p class="cm-subtitle">群聊里自动收集的表情包，以及上传时被拦下的超大图片，会先放在这里。<br />归档到表情包后才会被使用，不需要的直接删除。</p>
+      <p class="cm-subtitle">群聊里自动收集的图片，以及上传时被拦下的超大图片，会先放在这里。<br />归档到表情包后才会被使用，不需要的直接删除。</p>
     </header>
 
     <div class="cm-callout" :class="{ 'is-info': autoCollect?.enabled }">
@@ -16,13 +16,13 @@
       <span v-if="!autoCollect">正在读取自动收集配置…</span>
       <span v-else-if="autoCollect.enabled">
         <template v-if="autoCollect.threshold <= 1">
-          自动收集已开启：只收集群聊中的表情包（忽略普通图片），收到后自动放进待审区。
+          自动收集已开启：{{ autoCollect.scope === 'all' ? '收集群聊中的所有图片' : '只收集群聊中的表情包（忽略普通图片）' }}，收到后自动放进待审区。
         </template>
         <template v-else>
-          自动收集已开启：只收集群聊中的表情包（忽略普通图片），同一个群 {{ autoCollect.windowMinutes }} 分钟内出现 {{ autoCollect.threshold }} 次就会收进来。
+          自动收集已开启：{{ autoCollect.scope === 'all' ? '收集群聊中的所有图片' : '只收集群聊中的表情包（忽略普通图片）' }}，同一个群 {{ autoCollect.windowMinutes }} 分钟内出现 {{ autoCollect.threshold }} 次就会收进来。
         </template>
         <br />
-        只收集 {{ autoCollect.minSizeKB }} KB ~ {{ autoCollect.maxSizeMB }} MB 的表情包，每群每天最多 {{ autoCollect.dailyLimit }} 张；已在表情包或待审区里的不会重复收集。
+        只收集 {{ autoCollect.minSizeKB }} KB ~ {{ autoCollect.maxSizeMB }} MB 的{{ autoCollect.scope === 'all' ? '图片' : '表情包' }}，每群每天最多 {{ autoCollect.dailyLimit }} 张；已在表情包或待审区里的不会重复收集。
         <template v-if="autoCollect.filterMode === 'whitelist'">
           <br />{{ autoCollect.sessionListCount ? `白名单模式：仅收集 ${autoCollect.sessionListCount} 个指定会话。` : '白名单模式：名单为空，暂不收集任何群聊。' }}
         </template>
@@ -31,9 +31,9 @@
         </template>
       </span>
       <span v-else>
-        自动收集未开启，群聊里的表情包不会进入待审区。<br />
+        自动收集未开启，群聊里的图片不会进入待审区。<br />
         目前只有一种情况会进来：在管理页上传图片时，超过 10 MB 的会先放在这里等你确认。<br />
-        想收集群聊里的表情包，可以在<button type="button" class="cm-inline-link" @click="openConfig('cm-config-collect')">「配置」</button>中开启自动收集。
+        想收集群聊里的表情包或图片，可以在<button type="button" class="cm-inline-link" @click="openConfig('cm-config-collect')">「配置」</button>中开启自动收集。
       </span>
     </div>
 
@@ -131,6 +131,7 @@ import StagedCard from './StagedCard.vue'
 import Icon from '../../shared/Icon.vue'
 import SelectionBar from '../../shared/SelectionBar.vue'
 import { useDashboardContext } from '../../../composables/dashboardContext'
+import { formatDate, formatPercent, formatSize, humanizeSource } from '../../../utils/format'
 import { useSelectionShortcuts, type ClickModifiers } from '../../../utils/selection'
 import type { ConsoleStagedImageInfo } from '../../../../src/console-rpc'
 
@@ -138,38 +139,96 @@ export default defineComponent({
   name: 'StagingView',
   components: { StagedCard, Icon, SelectionBar },
   setup() {
-    const ctx = useDashboardContext()
-    const autoCollect = computed(() => ctx.settings.value?.autoCollect)
+    const {
+      settings,
+      stagedImages,
+      stagingSearch,
+      stagingBusyId,
+      stagingViewMode,
+      similarLoading,
+      similarMessage,
+      selectedStagedIds,
+      filteredStagedImages,
+      filteredSimilarGroups,
+      areAllCurrentPageStagedSelected,
+      isStagedSelected,
+      getStagedSelectionIndex,
+      getSimilarBadge,
+      getStagedImageUrl,
+      handleStagedClick,
+      selectAllStaged,
+      toggleSelectAllStaged,
+      clearSelectedStaged,
+      refreshStagedImages,
+      confirmDeleteAllStagedImages,
+      setStagingViewMode,
+      promoteStagedImage,
+      deleteStagedImage,
+      batchPromoteStagedImages,
+      batchDeleteStagedImages,
+      selectGroup,
+      keepOneInGroup,
+      openConfig,
+      openImage,
+    } = useDashboardContext()
+    const autoCollect = computed(() => settings.value?.autoCollect)
 
     function cardProps(item: ConsoleStagedImageInfo) {
       return {
         item,
-        src: ctx.getStagedImageUrl(item.id),
-        selected: ctx.isStagedSelected(item.id),
-        selecting: ctx.selectedStagedIds.value.size > 0,
-        index: ctx.getStagedSelectionIndex(item.id),
-        busy: ctx.stagingBusyId.value === item.id,
-        badge: ctx.getSimilarBadge(item.id),
-        source: ctx.humanizeSource(item.source),
-        size: ctx.formatSize(item.size),
-        date: ctx.formatDate(item.createdAt),
+        src: getStagedImageUrl(item.id),
+        selected: isStagedSelected(item.id),
+        selecting: selectedStagedIds.value.size > 0,
+        index: getStagedSelectionIndex(item.id),
+        busy: stagingBusyId.value === item.id,
+        badge: getSimilarBadge(item.id),
+        source: humanizeSource(item.source),
+        size: formatSize(item.size),
+        date: formatDate(item.createdAt),
       }
     }
 
     function onPick(item: ConsoleStagedImageInfo, list: ConsoleStagedImageInfo[], event: ClickModifiers) {
-      ctx.handleStagedClick(item, list.map((entry) => entry.id), event, () => ctx.openImage(ctx.getStagedImageUrl(item.id)))
+      handleStagedClick(item, list.map((entry) => entry.id), event, () => openImage(getStagedImageUrl(item.id)))
     }
 
     useSelectionShortcuts({
-      selectAll: ctx.selectAllStaged,
+      selectAll: selectAllStaged,
       clear: () => {
-        if (!ctx.selectedStagedIds.value.size) return false
-        ctx.clearSelectedStaged()
+        if (!selectedStagedIds.value.size) return false
+        clearSelectedStaged()
         return true
       },
     })
 
-    return { ...ctx, autoCollect, cardProps, onPick }
+    return {
+      stagedImages,
+      stagingSearch,
+      stagingViewMode,
+      similarLoading,
+      similarMessage,
+      selectedStagedIds,
+      filteredStagedImages,
+      filteredSimilarGroups,
+      areAllCurrentPageStagedSelected,
+      isStagedSelected,
+      refreshStagedImages,
+      confirmDeleteAllStagedImages,
+      setStagingViewMode,
+      toggleSelectAllStaged,
+      clearSelectedStaged,
+      promoteStagedImage,
+      deleteStagedImage,
+      batchPromoteStagedImages,
+      batchDeleteStagedImages,
+      selectGroup,
+      keepOneInGroup,
+      openConfig,
+      formatPercent,
+      autoCollect,
+      cardProps,
+      onPick,
+    }
   },
 })
 </script>

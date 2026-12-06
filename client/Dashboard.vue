@@ -21,4 +21,5 @@ export default defineComponent({
 })
 </script>
 
+<style src="./styles/theme.css"></style>
 <style src="./styles/dashboard.css"></style>

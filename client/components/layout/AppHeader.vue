@@ -15,7 +15,8 @@ import { useDashboardContext } from '../../composables/dashboardContext'
 export default defineComponent({
   name: 'AppHeader',
   setup() {
-    return useDashboardContext()
+    const { currentCollection, exitCollectionDetail } = useDashboardContext()
+    return { currentCollection, exitCollectionDetail }
   },
 })
 </script>

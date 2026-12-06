@@ -89,6 +89,7 @@
 import { computed, defineComponent } from 'vue'
 import Icon from '../../shared/Icon.vue'
 import { useDashboardContext } from '../../../composables/dashboardContext'
+import { matchesCollectionFilter } from '../../../composables/useCollectionGallery'
 
 const filterOptions = [
   { value: 'all', label: '全部' },
@@ -100,14 +101,45 @@ export default defineComponent({
   name: 'CollectionList',
   components: { Icon },
   setup() {
-    const ctx = useDashboardContext()
-    // 与 useDashboard 里的筛选条件保持一致。
+    const {
+      collections,
+      filteredCollections,
+      collectionFilter,
+      collectionSearchQuery,
+      activeCollectionMenu,
+      createCollection,
+      enterCollectionDetail,
+      getCollectionCardPreviewImages,
+      getCollectionPreviewState,
+      toggleCollectionMenu,
+      copyToClipboard,
+      getBaseRedirectUrl,
+      openCollectionEditor,
+      confirmDeleteCollection,
+    } = useDashboardContext()
     const filterCounts = computed(() => ({
-      all: ctx.collections.value.length,
-      local: ctx.collections.value.filter((item) => item.localCount > 0 && item.linkCount === 0).length,
-      external: ctx.collections.value.filter((item) => item.linkCount > 0).length,
+      all: collections.value.length,
+      local: collections.value.filter((item) => matchesCollectionFilter(item, 'local')).length,
+      external: collections.value.filter((item) => matchesCollectionFilter(item, 'external')).length,
     }))
-    return { ...ctx, filterOptions, filterCounts }
+    return {
+      collections,
+      filteredCollections,
+      collectionFilter,
+      collectionSearchQuery,
+      activeCollectionMenu,
+      createCollection,
+      enterCollectionDetail,
+      getCollectionCardPreviewImages,
+      getCollectionPreviewState,
+      toggleCollectionMenu,
+      copyToClipboard,
+      getBaseRedirectUrl,
+      openCollectionEditor,
+      confirmDeleteCollection,
+      filterOptions,
+      filterCounts,
+    }
   },
 })
 </script>
