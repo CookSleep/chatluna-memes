@@ -67,12 +67,12 @@ describe('搜索规模一致性及缓存', () => {
     } as any
 
     const catHit = await findByQuery(ctx, config, service, '布偶猫咪', undefined, 'cats')
-    expect(catHit?.redirectTo).toBe('https://memes.example.com/memes/api/collections/cats/images/meow.png')
+    expect(catHit).toEqual({ redirectTo: 'https://memes.example.com/memes/api/collections/cats/images/meow.png' })
     // 指定错误合集时不应命中其他合集的图片。
     const missInDogs = await findByQuery(ctx, config, service, '布偶猫咪', undefined, 'dogs')
     expect(missInDogs).toBeNull()
     const dogHit = await findByQuery(ctx, config, service, '柴犬汪汪', undefined, 'dogs')
-    expect(dogHit?.redirectTo).toBe('https://memes.example.com/memes/api/collections/dogs/images/woof.png')
+    expect(dogHit).toEqual({ redirectTo: 'https://memes.example.com/memes/api/collections/dogs/images/woof.png' })
     // 三次合集搜索共用同一份全表缓存，只查一次数据库。
     expect(database.get).toHaveBeenCalledTimes(1)
     expect(database.get).toHaveBeenCalledWith('chatluna_memes_images', {})
@@ -93,9 +93,9 @@ describe('搜索规模一致性及缓存', () => {
     const cache = await getImageSearchCache(ctx)
     expect(cache.index).toBeNull()
     const catHit = await findByQuery(ctx, config, service, '动物', undefined, 'cats')
-    expect(catHit?.redirectTo).toBe('https://memes.example.com/memes/api/collections/cats/images/meow.png')
+    expect(catHit).toEqual({ redirectTo: 'https://memes.example.com/memes/api/collections/cats/images/meow.png' })
     const dogHit = await findByQuery(ctx, config, service, '动物', undefined, 'dogs')
-    expect(dogHit?.redirectTo).toBe('https://memes.example.com/memes/api/collections/dogs/images/woof.png')
+    expect(dogHit).toEqual({ redirectTo: 'https://memes.example.com/memes/api/collections/dogs/images/woof.png' })
     expect(await findByQuery(ctx, config, service, '布偶猫咪', undefined, 'dogs')).toBeNull()
     expect(database.get).toHaveBeenCalledTimes(1)
     expect(database.get).toHaveBeenCalledWith('chatluna_memes_images', {})

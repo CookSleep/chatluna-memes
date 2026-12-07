@@ -1,12 +1,23 @@
 import { describe, expect, it } from 'vitest'
 import {
-  applySettingsPatch, DEFAULT_SETTINGS, diffFromDefaults,
-  isAutoCollectSessionAllowed, isSettingEqual, parseSessionEntries, resolveSettings,
+  applySettingsPatch, DEFAULT_INJECT_PROMPT, DEFAULT_SETTINGS, diffFromDefaults,
+  isAutoCollectSessionAllowed, isSettingEqual, isThumbnailBotAllowed, parseSessionEntries, resolveSettings,
 } from '../src/settings'
 
 describe('settings', () => {
-  it('uses sticker-oriented auto-collect defaults', () => {
+  it('distinguishes collection-scoped search fallback from global search in default inject prompt', () => {
+    expect(DEFAULT_INJECT_PROMPT).toContain('在具体表情包地址后加 ?q=关键词')
+    expect(DEFAULT_INJECT_PROMPT).toContain('仅这种方式找不到匹配时会随机返回一张')
+    expect(DEFAULT_INJECT_PROMPT).toContain('{base_url}{backend_path}?q=关键词')
+    expect(DEFAULT_INJECT_PROMPT).toContain('仅命中时返回，找不到时不会随机返回')
+  })
+
+  it('uses expected defaults for auto-collect and thumbnail settings', () => {
     expect(DEFAULT_SETTINGS).toMatchObject({
+      thumbnailEnabled: false,
+      thumbnailMaxSize: 160,
+      thumbnailFilterMode: 'whitelist',
+      thumbnailBotList: [],
       autoCollect: false,
       autoCollectScope: 'stickers',
       autoCollectFilterMode: 'blacklist',
@@ -53,11 +64,15 @@ describe('settings', () => {
     expect(isSettingEqual('blacklist', 'blacklist')).toBe(true)
   })
 
-  it('normalizes valid patches and isolates session list references', () => {
-    const current = { ...DEFAULT_SETTINGS, autoCollectSessionList: ['99999'] }
+  it('normalizes valid patches and isolates list references', () => {
+    const current = { ...DEFAULT_SETTINGS, autoCollectSessionList: ['99999'], thumbnailBotList: ['qq'] }
     const result = applySettingsPatch(current, {
       selfUrl: 'https://bot.example.com/',
       backendPath: 'emoji',
+      thumbnailEnabled: true,
+      thumbnailMaxSize: 200,
+      thumbnailFilterMode: 'blacklist',
+      thumbnailBotList: [' qq ', 'OneBot： 123456', 'onebot:123456', '', 'qq'],
       autoCollect: true,
       autoCollectScope: 'all',
       autoCollectFilterMode: 'whitelist',
@@ -68,6 +83,10 @@ describe('settings', () => {
       settings: {
         selfUrl: 'https://bot.example.com',
         backendPath: '/emoji',
+        thumbnailEnabled: true,
+        thumbnailMaxSize: 200,
+        thumbnailFilterMode: 'blacklist',
+        thumbnailBotList: ['qq', 'onebot:123456'],
         autoCollect: true,
         autoCollectScope: 'all',
         autoCollectFilterMode: 'whitelist',
@@ -76,7 +95,9 @@ describe('settings', () => {
     })
     if (result.ok) {
       result.settings.autoCollectSessionList.push('mutated')
+      result.settings.thumbnailBotList.push('mutated')
       expect(current.autoCollectSessionList).toEqual(['99999'])
+      expect(current.thumbnailBotList).toEqual(['qq'])
     }
   })
 
@@ -106,11 +127,45 @@ describe('settings', () => {
     expect(valid.autoCollectSessionList).toEqual(['123', 'onebot:456'])
   })
 
+  it('resolves thumbnail settings safely', () => {
+    const fallback = resolveSettings({
+      thumbnailEnabled: 'yes',
+      thumbnailMaxSize: 9999,
+      thumbnailFilterMode: 'invalid',
+      thumbnailBotList: 'qq',
+    })
+    expect(fallback.thumbnailEnabled).toBe(false)
+    expect(fallback.thumbnailMaxSize).toBe(1024)
+    expect(fallback.thumbnailFilterMode).toBe('whitelist')
+    expect(fallback.thumbnailBotList).toEqual([])
+    expect(fallback.thumbnailBotList).not.toBe(DEFAULT_SETTINGS.thumbnailBotList)
+
+    const valid = resolveSettings({
+      thumbnailEnabled: true,
+      thumbnailMaxSize: 10,
+      thumbnailFilterMode: 'blacklist',
+      thumbnailBotList: [' qq ', 'QQ：123', 'qq:123', 'onebot:', ':456', 'a b', 789, 'qq'],
+    })
+    expect(valid.thumbnailEnabled).toBe(true)
+    expect(valid.thumbnailMaxSize).toBe(32)
+    expect(valid.thumbnailFilterMode).toBe('blacklist')
+    expect(valid.thumbnailBotList).toEqual(['qq', 'qq:123'])
+  })
+
   it.each([
     [{ unknown: 1 }, '未知的设置项'],
     [{ toString: 5 }, '未知的设置项'],
     [{ backendPath: '/a/..' }, '路由前缀'],
     [{ backendPath: '.' }, '路由前缀'],
+    [{ thumbnailEnabled: 'true' }, '需要是开关'],
+    [{ thumbnailMaxSize: 31 }, '需在 32 到 1024 之间'],
+    [{ thumbnailMaxSize: 1025 }, '需在 32 到 1024 之间'],
+    [{ thumbnailMaxSize: 160.5 }, '需要是整数'],
+    [{ thumbnailFilterMode: 'allow' }, '名单模式'],
+    [{ thumbnailBotList: 'qq' }, 'Bot 名单'],
+    [{ thumbnailBotList: [123456] }, 'Bot 名单'],
+    [{ thumbnailBotList: ['qq:'] }, '格式不正确'],
+    [{ thumbnailBotList: [':123456'] }, '格式不正确'],
     [{ aiConcurrency: 0 }, '需在 1 到 10 之间'],
     [{ aiConcurrency: 1.5 }, '需要是整数'],
     [{ autoCollect: 'true' }, '需要是开关'],
@@ -149,5 +204,31 @@ describe('auto-collect session filter', () => {
     expect(isAutoCollectSessionAllowed({ platform: 'telegram', channelId: '-100123:456' }, 'whitelist', ['-100123:456'])).toBe(true)
     expect(isAutoCollectSessionAllowed({ platform: 'telegram', channelId: '-100123:456' }, 'whitelist', ['telegram:-100123:456'])).toBe(true)
     expect(isAutoCollectSessionAllowed({ platform: 'onebot' }, 'blacklist', [])).toBe(false)
+  })
+})
+
+describe('thumbnail bot filter', () => {
+  it('supports platform:selfId, selfId and platform entries with case-insensitive platform', () => {
+    expect(isThumbnailBotAllowed({ platform: 'qq', selfId: '123456' }, 'whitelist', [])).toBe(false)
+    expect(isThumbnailBotAllowed({ platform: 'qq', selfId: '123456' }, 'blacklist', [])).toBe(true)
+    expect(isThumbnailBotAllowed({ platform: 'QQ', selfId: '123456' }, 'whitelist', ['qq:123456'])).toBe(true)
+    expect(isThumbnailBotAllowed({ platform: 'qq', selfId: '123456' }, 'whitelist', ['QQ:123456'])).toBe(true)
+    expect(isThumbnailBotAllowed({ platform: 'onebot', selfId: '123456' }, 'whitelist', ['qq:123456'])).toBe(false)
+    expect(isThumbnailBotAllowed({ platform: 'onebot', selfId: '123456' }, 'whitelist', ['123456'])).toBe(true)
+    expect(isThumbnailBotAllowed({ platform: 'onebot', selfId: '999999' }, 'whitelist', ['OneBot'])).toBe(true)
+    expect(isThumbnailBotAllowed({ platform: 'onebot' }, 'whitelist', ['onebot'])).toBe(true)
+    expect(isThumbnailBotAllowed({ platform: 'onebot' }, 'whitelist', ['onebot:123'])).toBe(false)
+    expect(isThumbnailBotAllowed({ platform: 'telegram', selfId: 'bot:1' }, 'whitelist', ['bot:1'])).toBe(true)
+    expect(isThumbnailBotAllowed({ platform: 'telegram', selfId: 'bot:1' }, 'whitelist', ['telegram:bot:1'])).toBe(true)
+  })
+
+  it('handles blacklist exclusions and rejects empty bot identity', () => {
+    expect(isThumbnailBotAllowed({ platform: 'qq', selfId: '123456' }, 'blacklist', ['qq'])).toBe(false)
+    expect(isThumbnailBotAllowed({ platform: 'qq', selfId: '123456' }, 'blacklist', ['123456'])).toBe(false)
+    expect(isThumbnailBotAllowed({ platform: 'qq', selfId: '123456' }, 'blacklist', ['qq:123456'])).toBe(false)
+    expect(isThumbnailBotAllowed({ platform: 'discord', selfId: '123456' }, 'blacklist', ['qq:123456'])).toBe(true)
+    expect(isThumbnailBotAllowed({}, 'blacklist', [])).toBe(false)
+    expect(isThumbnailBotAllowed({ platform: ' ', selfId: '' }, 'blacklist', [])).toBe(false)
+    expect(isThumbnailBotAllowed({}, 'whitelist', ['qq'])).toBe(false)
   })
 })

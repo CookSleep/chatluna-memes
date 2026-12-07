@@ -17,6 +17,7 @@ import {
 import { isSettingEqual, type Settings } from './settings'
 import { SETTINGS_UPDATED, SettingsStore } from './settings-store'
 import { applyStagingCleanup } from './staging-cleanup'
+import { applyThumbnailOutbound } from './thumbnail-outbound'
 
 /** 依赖这些设置的功能在设置变化时重新挂载，其余设置在使用时直接读取最新值。 */
 function reloadOn(ctx: Context, keys: (keyof Settings)[], plugin: (ctx: Context) => void) {
@@ -70,6 +71,10 @@ export function apply(ctx: Context, config: Config) {
   reloadOn(ctx, ['injectVariables'], (ctx) => {
     if (settings.injectVariables) applyChatlunaVariables(ctx, settings)
   })
+
+  reloadOn(ctx, [
+    'thumbnailEnabled', 'thumbnailMaxSize', 'thumbnailFilterMode', 'thumbnailBotList', 'selfUrl', 'backendPath',
+  ], (ctx) => applyThumbnailOutbound(ctx, settings))
 }
 
 export * from './config'

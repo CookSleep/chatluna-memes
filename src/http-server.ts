@@ -10,6 +10,7 @@ import {
 } from './service'
 import { toTrimmedString } from './utils'
 import { getLocalBaseUrl, toAbsoluteBaseUrl } from './urls'
+import { parseThumbnailSize, thumbnailImage } from './thumbnail'
 import formidable from 'formidable'
 import { adminHttpGuard } from './admin-auth'
 import { MAX_IMAGE_BYTES, MAX_UPLOAD_FILES, MAX_UPLOAD_TOTAL_BYTES } from './constants'
@@ -43,8 +44,9 @@ async function applyDynamicForward(
   }
 
   const query = typeof _query?.q === 'string' ? _query.q.trim() : ''
+  const thumbnailSize = parseThumbnailSize(_query?.size)
   if (query && isCollection) {
-    const queryResult = await findByQuery(ctx, config, service, query, requestOrigin, routeName)
+    const queryResult = await findByQuery(ctx, config, service, query, requestOrigin, routeName, thumbnailSize)
     if (queryResult) return queryResult
   }
 
@@ -57,12 +59,23 @@ async function applyDynamicForward(
     return { redirectTo: resource.value }
   }
 
+  if (thumbnailSize) {
+    const image = await service.getLocalImageBuffer(routeName, resource.filename || '')
+    if (image) return { image: thumbnailImage(image, thumbnailSize) }
+  }
+
   const localUrl = `${getLocalBaseUrl(ctx, config, requestOrigin)}${config.backendPath}/api/collections/${encodeURIComponent(routeName)}/images/${encodeURIComponent(resource.filename || '')}`
   return { redirectTo: localUrl }
 }
 
-function setKoaResponse(koa: any, result: any) {
+function setKoaResponse(koa: any, result: any, noStore = false) {
+  if (result.image) {
+    sendImage(koa, result.image, noStore)
+    return
+  }
+
   if (result.redirectTo) {
+    if (noStore) koa.set('Cache-Control', 'no-store')
     koa.redirect(result.redirectTo)
     return
   }
@@ -81,10 +94,11 @@ function setKoaResponse(koa: any, result: any) {
 }
 
 /** 图片响应统一禁止 MIME 嗅探，SVG 额外沙箱化，避免在 Console 同源下执行脚本。 */
-function sendImage(koa: any, image: { buffer: Buffer; mime: string }) {
+function sendImage(koa: any, image: { buffer: Buffer; mime: string }, noStore = false) {
   koa.status = 200
   koa.set('Content-Type', image.mime)
   koa.set('X-Content-Type-Options', 'nosniff')
+  if (noStore) koa.set('Cache-Control', 'no-store')
   if (image.mime === 'image/svg+xml') koa.set('Content-Security-Policy', "sandbox; default-src 'none'; style-src 'unsafe-inline'")
   koa.body = image.buffer
 }
@@ -200,15 +214,17 @@ export function applyServer(ctx: Context, config: Settings, service: ChatLunaMem
       return
     }
 
-    sendImage(koa, image)
+    const thumbnailSize = parseThumbnailSize(koa.request.query?.size)
+    sendImage(koa, thumbnailSize ? thumbnailImage(image, thumbnailSize) : image)
   })
 
   // 不带结尾斜杠才能同时匹配 /prefix 和 /prefix/，提示词里给模型的搜索地址是前者。
   server.get(basePath, async (koa, next) => {
     const query = typeof koa.request.query?.q === 'string' ? koa.request.query.q.trim() : ''
     if (query) {
-      const result = await findByQuery(ctx, config, service, query, koa.request.origin)
-      setKoaResponse(koa, result || { notFound: true })
+      const thumbnailSize = parseThumbnailSize(koa.request.query?.size)
+      const result = await findByQuery(ctx, config, service, query, koa.request.origin, undefined, thumbnailSize)
+      setKoaResponse(koa, result || { notFound: true }, true)
       return
     }
 
@@ -237,7 +253,7 @@ export function applyServer(ctx: Context, config: Settings, service: ChatLunaMem
       koa.request.origin,
     )
 
-    setKoaResponse(koa, result)
+    setKoaResponse(koa, result, true)
   })
 
   server.get(`${basePath}/:name/:filename`, async (koa) => {
@@ -257,6 +273,7 @@ export function applyServer(ctx: Context, config: Settings, service: ChatLunaMem
       return
     }
 
-    sendImage(koa, image)
+    const thumbnailSize = parseThumbnailSize(koa.request.query?.size)
+    sendImage(koa, thumbnailSize ? thumbnailImage(image, thumbnailSize) : image)
   })
 }

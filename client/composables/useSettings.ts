@@ -26,6 +26,8 @@ export function useSettings({ showToast, confirmDialog, onSaved }: SettingsDeps)
   const configSaving = ref(false)
   /** 「自动收集」名单输入框尚未按回车提交的文本。 */
   const collectSessionInput = ref('')
+  /** 「发送缩略图」Bot 名单输入框尚未按回车提交的文本。 */
+  const thumbnailBotInput = ref('')
   /** 从其他页面跳过来时要定位的分区或设置项 id，「配置」页处理后清空。 */
   const configTarget = ref<string | null>(null)
   let annotatorPoll: ReturnType<typeof setTimeout> | undefined
@@ -35,8 +37,14 @@ export function useSettings({ showToast, confirmDialog, onSaved }: SettingsDeps)
     clearTimeout(annotatorPoll)
   })
 
-  function getMergedSessionList(draftList: string[], rawInput: string): string[] {
-    const entries = parseSessionEntries(rawInput)
+  const listFields = {
+    autoCollectSessionList: { input: collectSessionInput, itemLabel: '会话 ID', duplicateToast: '该会话已在名单中', lowercasePrefix: false },
+    thumbnailBotList: { input: thumbnailBotInput, itemLabel: 'Bot 条目', duplicateToast: '该 Bot 已在名单中', lowercasePrefix: true },
+  } as const
+  type ListFieldKey = keyof typeof listFields
+
+  function getMergedEntryList(draftList: string[], rawInput: string, lowercasePrefix = false): string[] {
+    const entries = parseSessionEntries(rawInput, lowercasePrefix)
     if (!entries.length) return draftList
     const next = [...draftList]
     for (const entry of entries) {
@@ -49,12 +57,14 @@ export function useSettings({ showToast, confirmDialog, onSaved }: SettingsDeps)
     const saved = configData.value?.settings
     const draft = configDraft.value
     if (!saved || !draft) return []
-    const pendingEntries = parseSessionEntries(collectSessionInput.value)
-    const hasInvalidPending = pendingEntries.some((entry) => !isValidSessionEntry(entry))
-    const mergedSessions = getMergedSessionList(draft.autoCollectSessionList, collectSessionInput.value)
     return settingKeys.filter((key) => {
-      if (key === 'autoCollectSessionList') {
-        return hasInvalidPending || !isSettingEqual(mergedSessions, saved.autoCollectSessionList)
+      if (key in listFields) {
+        const listKey = key as ListFieldKey
+        const field = listFields[listKey]
+        const rawInput = field.input.value
+        const hasInvalidPending = parseSessionEntries(rawInput, field.lowercasePrefix).some((entry) => !isValidSessionEntry(entry))
+        const merged = getMergedEntryList(draft[listKey], rawInput, field.lowercasePrefix)
+        return hasInvalidPending || !isSettingEqual(merged, saved[listKey])
       }
       return !isSettingEqual(draft[key], saved[key])
     })
@@ -80,9 +90,12 @@ export function useSettings({ showToast, confirmDialog, onSaved }: SettingsDeps)
     if (!normalizeBackendPath(draft.backendPath)) errors.backendPath = '只能包含字母、数字和 . _ ~ -，且不能有 . 或 .. 段'
     if (!draft.injectVariablesPrompt.trim()) errors.injectVariablesPrompt = '提示词不能为空'
     if (!draft.annotatePrompt.trim()) errors.annotatePrompt = '提示词不能为空'
-    const invalidSession = [...draft.autoCollectSessionList, ...parseSessionEntries(collectSessionInput.value)]
-      .find((entry) => !isValidSessionEntry(entry))
-    if (invalidSession) errors.autoCollectSessionList = `会话 ID「${invalidSession}」格式不正确`
+    for (const listKey of Object.keys(listFields) as ListFieldKey[]) {
+      const field = listFields[listKey]
+      const invalidEntry = [...draft[listKey], ...parseSessionEntries(field.input.value, field.lowercasePrefix)]
+        .find((entry) => !isValidSessionEntry(entry))
+      if (invalidEntry) errors[listKey] = `${field.itemLabel}「${invalidEntry}」格式不正确`
+    }
     return errors
   })
   const configValid = computed(() => Object.keys(configErrors.value).length === 0)
@@ -91,6 +104,7 @@ export function useSettings({ showToast, confirmDialog, onSaved }: SettingsDeps)
     configData.value = payload
     configDraft.value = cloneSettings(payload.settings)
     collectSessionInput.value = ''
+    thumbnailBotInput.value = ''
   }
 
   async function loadConfig() {
@@ -129,34 +143,44 @@ export function useSettings({ showToast, confirmDialog, onSaved }: SettingsDeps)
   function resetConfigDraft() {
     if (configData.value) configDraft.value = cloneSettings(configData.value.settings)
     collectSessionInput.value = ''
+    thumbnailBotInput.value = ''
   }
 
   function restoreConfigDefault(key: keyof Settings) {
     if (configDraft.value) (configDraft.value as any)[key] = cloneSettings(DEFAULT_SETTINGS)[key]
   }
 
-  /** 将输入框中的会话 ID 合并进草稿列表；返回 false 表示有格式错误未清空。 */
-  function commitCollectSessionInput(raw = collectSessionInput.value, silentDuplicate = false): boolean {
+  /** 将名单输入框中的条目合并进草稿列表；返回 false 表示有格式错误未清空。 */
+  function commitListInput(key: ListFieldKey, raw?: string, silentDuplicate = false): boolean {
     const draft = configDraft.value
     if (!draft) return true
-    const entries = parseSessionEntries(raw)
-    if (!entries.length) { collectSessionInput.value = ''; return true }
+    const field = listFields[key]
+    const entries = parseSessionEntries(raw ?? field.input.value, field.lowercasePrefix)
+    if (!entries.length) { field.input.value = ''; return true }
     const invalid = entries.find((entry) => !isValidSessionEntry(entry))
     if (invalid) {
-      showToast(`会话 ID「${invalid}」格式不正确`, 'error')
+      showToast(`${field.itemLabel}「${invalid}」格式不正确`, 'error')
       return false
     }
-    const next = [...draft.autoCollectSessionList]
+    const next = [...draft[key]]
     for (const entry of entries) {
       if (!next.includes(entry)) next.push(entry)
     }
-    collectSessionInput.value = ''
-    if (next.length === draft.autoCollectSessionList.length) {
-      if (!silentDuplicate) showToast('该会话已在名单中', 'info')
+    field.input.value = ''
+    if (next.length === draft[key].length) {
+      if (!silentDuplicate) showToast(field.duplicateToast, 'info')
       return true
     }
-    draft.autoCollectSessionList = next
+    draft[key] = next
     return true
+  }
+
+  function commitCollectSessionInput(raw = collectSessionInput.value, silentDuplicate = false): boolean {
+    return commitListInput('autoCollectSessionList', raw, silentDuplicate)
+  }
+
+  function commitThumbnailBotInput(raw = thumbnailBotInput.value, silentDuplicate = false): boolean {
+    return commitListInput('thumbnailBotList', raw, silentDuplicate)
   }
 
   async function saveConfig() {
@@ -164,6 +188,7 @@ export function useSettings({ showToast, confirmDialog, onSaved }: SettingsDeps)
     if (!draft || !configDirty.value || configSaving.value) return
     if (!configValid.value) { showToast('有设置项填写不正确，请先修改', 'error'); return }
     if (collectSessionInput.value.trim() && !commitCollectSessionInput(collectSessionInput.value, true)) return
+    if (thumbnailBotInput.value.trim() && !commitThumbnailBotInput(thumbnailBotInput.value, true)) return
     const changed = configChangedKeys.value
     if (!changed.length) return
     if (changed.includes('backendPath') && !await confirmDialog({
@@ -206,6 +231,7 @@ export function useSettings({ showToast, confirmDialog, onSaved }: SettingsDeps)
   return {
     configData, configDraft, configLoading, configSaving, configTarget, configChangedKeys, configDirty, configErrors, configValid,
     collectSessionInput, commitCollectSessionInput,
+    thumbnailBotInput, commitThumbnailBotInput,
     loadConfig, refreshConfigStatus, resetConfigDraft, restoreConfigDefault, saveConfig, confirmLeaveConfig,
   }
 }

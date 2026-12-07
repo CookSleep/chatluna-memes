@@ -28,12 +28,13 @@ export const DEFAULT_INJECT_PROMPT = `你可以发送表情包来表达情绪或
 
 使用方式：
 - 根据语境挑最合适的一项，把地址原样作为图片发出；不要改写地址，也不要编造列表里没有的地址
-- 想要更具体的画面时，在地址后加 ?q=关键词，例如 ?q=开心；找不到匹配时会随机返回一张
-- 拿不准选哪一项时，用 {base_url}{backend_path}?q=关键词 在全部表情包里搜索
+- 想要更具体的画面时，在具体表情包地址后加 ?q=关键词，例如 ?q=开心；仅这种方式找不到匹配时会随机返回一张
+- 拿不准选哪一项时，用 {base_url}{backend_path}?q=关键词 在全部表情包里按关键词搜索；仅命中时返回，找不到时不会随机返回
 - 不必每次都发，合适的时候再发`
 
 export type AutoCollectScope = 'stickers' | 'all'
-export type AutoCollectFilterMode = 'blacklist' | 'whitelist'
+export type FilterMode = 'blacklist' | 'whitelist'
+export type AutoCollectFilterMode = FilterMode
 
 export interface Settings {
   /** 对外地址，留空时使用 Koishi 的 server.selfUrl。 */
@@ -42,6 +43,12 @@ export interface Settings {
   backendPath: string
   injectVariables: boolean
   injectVariablesPrompt: string
+  /** 是否对命中的 Bot 自动发送缩略图。 */
+  thumbnailEnabled: boolean
+  /** 缩略图长边最大像素。 */
+  thumbnailMaxSize: number
+  thumbnailFilterMode: FilterMode
+  thumbnailBotList: string[]
   autoCollect: boolean
   autoCollectScope: AutoCollectScope
   autoCollectFilterMode: AutoCollectFilterMode
@@ -76,6 +83,10 @@ export const DEFAULT_SETTINGS: Settings = {
   backendPath: '/chatluna-memes',
   injectVariables: true,
   injectVariablesPrompt: DEFAULT_INJECT_PROMPT,
+  thumbnailEnabled: false,
+  thumbnailMaxSize: 160,
+  thumbnailFilterMode: 'whitelist',
+  thumbnailBotList: [],
   autoCollect: false,
   autoCollectScope: 'stickers',
   autoCollectFilterMode: 'blacklist',
@@ -106,6 +117,7 @@ export const MAX_RETRY_DELAY = 30
 export interface NumberRule { label: string; min: number; max: number; integer: boolean }
 
 export const NUMBER_RULES: Record<NumericSettingKey, NumberRule> = {
+  thumbnailMaxSize: { label: '缩略图最大边长', min: 32, max: 1024, integer: true },
   emojiFrequencyWindowMinutes: { label: '统计窗口', min: 1, max: 1440, integer: true },
   emojiFrequencyThreshold: { label: '出现次数', min: 1, max: 50, integer: true },
   minEmojiSize: { label: '最小体积', min: 0, max: 1024, integer: true },
@@ -120,29 +132,38 @@ export const NUMBER_RULES: Record<NumericSettingKey, NumberRule> = {
   aiRequestTimeout: { label: '请求超时', min: 5, max: 300, integer: true },
 }
 
-const BOOLEAN_KEYS = ['injectVariables', 'autoCollect', 'autoAnnotate'] as const
-type EnumSettingKey = 'autoCollectScope' | 'autoCollectFilterMode'
+const BOOLEAN_KEYS = ['injectVariables', 'thumbnailEnabled', 'autoCollect', 'autoAnnotate'] as const
+type EnumSettingKey = 'autoCollectScope' | 'autoCollectFilterMode' | 'thumbnailFilterMode'
 const ENUM_RULES: Record<EnumSettingKey, { values: readonly string[]; error: string }> = {
   autoCollectScope: { values: ['stickers', 'all'], error: '收集范围只能是表情包或所有图片' },
   autoCollectFilterMode: { values: ['blacklist', 'whitelist'], error: '名单模式只能是黑名单或白名单' },
+  thumbnailFilterMode: { values: ['blacklist', 'whitelist'], error: '名单模式只能是黑名单或白名单' },
 }
+const LIST_KEYS = {
+  autoCollectSessionList: { listError: '会话名单需要是文本列表', itemLabel: '会话 ID', lowercasePrefix: false },
+  thumbnailBotList: { listError: 'Bot 名单需要是文本列表', itemLabel: 'Bot 条目', lowercasePrefix: true },
+} as const
+type ListSettingKey = keyof typeof LIST_KEYS
 const PROMPT_KEYS = { injectVariablesPrompt: 'ChatLuna 提示词', annotatePrompt: '标注提示词' } as const
 
-function cleanSessionEntry(raw: string): string {
-  return raw.trim().replace(/：/g, ':').replace(/\s*:\s*/g, ':')
+function cleanSessionEntry(raw: string, lowercasePrefix = false): string {
+  const cleaned = raw.trim().replace(/：/g, ':').replace(/\s*:\s*/g, ':')
+  if (!lowercasePrefix) return cleaned
+  const colon = cleaned.indexOf(':')
+  return colon > 0 ? `${cleaned.slice(0, colon).toLowerCase()}${cleaned.slice(colon)}` : cleaned
 }
 
 export function isValidSessionEntry(entry: string): boolean {
   return !!entry && !/\s/.test(entry) && !entry.startsWith(':') && !entry.endsWith(':')
 }
 
-/** 解析表单输入或粘贴的会话列表：容忍全角冒号、冒号旁空格及逗号／空格／换行分隔。 */
-export function parseSessionEntries(raw: string): string[] {
+/** 解析表单输入或粘贴的名单：容忍全角冒号、冒号旁空格及逗号／空格／换行分隔。 */
+export function parseSessionEntries(raw: string, lowercasePrefix = false): string[] {
   const normalized = raw.replace(/\s*[:：]\s*/g, ':')
   const seen = new Set<string>()
   const result: string[] = []
   for (const part of normalized.split(/[\s,，;；]+/)) {
-    const entry = cleanSessionEntry(part)
+    const entry = cleanSessionEntry(part, lowercasePrefix)
     if (!entry || seen.has(entry)) continue
     seen.add(entry)
     result.push(entry)
@@ -150,12 +171,12 @@ export function parseSessionEntries(raw: string): string[] {
   return result
 }
 
-function cleanSessionList(items: unknown[]): string[] {
+function cleanSessionList(items: unknown[], lowercasePrefix = false): string[] {
   const seen = new Set<string>()
   const result: string[] = []
   for (const item of items) {
     if (typeof item !== 'string') continue
-    const entry = cleanSessionEntry(item)
+    const entry = cleanSessionEntry(item, lowercasePrefix)
     if (!isValidSessionEntry(entry) || seen.has(entry)) continue
     seen.add(entry)
     result.push(entry)
@@ -171,7 +192,30 @@ export function isSettingEqual(a: unknown, b: unknown): boolean {
 }
 
 export function cloneSettings(settings: Settings): Settings {
-  return { ...settings, autoCollectSessionList: [...settings.autoCollectSessionList] }
+  return {
+    ...settings,
+    autoCollectSessionList: [...settings.autoCollectSessionList],
+    thumbnailBotList: [...settings.thumbnailBotList],
+  }
+}
+
+/** 支持 platform:selfId、纯 selfId 和纯 platform 三种写法（平台名不区分大小写）。 */
+export function isThumbnailBotAllowed(
+  bot: { platform?: string; selfId?: string },
+  mode: FilterMode,
+  list: string[],
+): boolean {
+  const platform = bot.platform?.trim().toLowerCase() || ''
+  const selfId = bot.selfId?.trim() || ''
+  if (!platform && !selfId) return false
+  const matched = list.some((entry) => {
+    if (selfId && entry === selfId) return true
+    if (platform && entry.toLowerCase() === platform) return true
+    const colon = entry.indexOf(':')
+    if (colon <= 0 || !platform || !selfId) return false
+    return entry.slice(0, colon).toLowerCase() === platform && entry.slice(colon + 1) === selfId
+  })
+  return mode === 'whitelist' ? matched : !matched
 }
 
 /** 同时支持群号／频道 ID，以及带平台前缀的 platform:id 写法（平台名不区分大小写）。 */
@@ -235,21 +279,22 @@ export function applySettingsPatch(current: Settings, patch: unknown): SettingsP
       const rule = ENUM_RULES[key as EnumSettingKey]
       if (typeof value !== 'string' || !rule.values.includes(value)) return { ok: false, error: rule.error }
       ;(next as any)[key] = value
-    } else if (key === 'autoCollectSessionList') {
+    } else if (hasOwn(LIST_KEYS, key)) {
+      const rule = LIST_KEYS[key as ListSettingKey]
       if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) {
-        return { ok: false, error: '会话名单需要是文本列表' }
+        return { ok: false, error: rule.listError }
       }
       const seen = new Set<string>()
       const cleaned: string[] = []
       for (const rawItem of value) {
-        const entry = cleanSessionEntry(rawItem)
+        const entry = cleanSessionEntry(rawItem, rule.lowercasePrefix)
         if (!entry) continue
-        if (!isValidSessionEntry(entry)) return { ok: false, error: `会话 ID「${entry}」格式不正确` }
+        if (!isValidSessionEntry(entry)) return { ok: false, error: `${rule.itemLabel}「${entry}」格式不正确` }
         if (seen.has(entry)) continue
         seen.add(entry)
         cleaned.push(entry)
       }
-      next.autoCollectSessionList = cleaned
+      next[key as ListSettingKey] = cleaned
     } else {
       if (typeof value !== 'string') return { ok: false, error: `设置项 ${key} 需要是文本` }
       if (key === 'selfUrl') {
@@ -295,8 +340,9 @@ export function resolveSettings(input: unknown): Settings {
       if (typeof value === 'string' && ENUM_RULES[key as EnumSettingKey].values.includes(value)) {
         ;(result as any)[key] = value
       }
-    } else if (key === 'autoCollectSessionList') {
-      if (Array.isArray(value)) result.autoCollectSessionList = cleanSessionList(value)
+    } else if (hasOwn(LIST_KEYS, key)) {
+      const listKey = key as ListSettingKey
+      if (Array.isArray(value)) result[listKey] = cleanSessionList(value, LIST_KEYS[listKey].lowercasePrefix)
     } else if (typeof value === 'string') {
       if (key === 'selfUrl') result.selfUrl = normalizeSelfUrl(value) ?? ''
       else if (key === 'backendPath') result.backendPath = normalizeBackendPath(value) ?? DEFAULT_SETTINGS.backendPath
