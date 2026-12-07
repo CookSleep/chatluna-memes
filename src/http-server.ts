@@ -14,6 +14,7 @@ import {
 } from './service'
 import { toTrimmedString } from './utils'
 import { getLocalBaseUrl, managementPageUrl, toAbsoluteBaseUrl } from './urls'
+import { parseThumbnailSize, thumbnailImage } from './thumbnail'
 import formidable from 'formidable'
 import { authorizeAdmin } from './admin-auth'
 import { MAX_IMAGE_BYTES, MAX_UPLOAD_FILES, MAX_UPLOAD_TOTAL_BYTES } from './constants'
@@ -24,7 +25,8 @@ async function applyDynamicForward(
   config: Settings,
   service: ChatLunaMemesService,
   routeName: string,
-  _query: Record<string, unknown>,
+  rawQuery?: string | null,
+  rawSize?: string | null,
 ) {
   const endpoint = await service.getEndpointByName(routeName)
   const isCollection = await service.collectionExists(routeName)
@@ -44,9 +46,10 @@ async function applyDynamicForward(
     return { redirectTo: endpoint.url }
   }
 
-  const query = typeof _query?.q === 'string' ? _query.q.trim() : ''
+  const query = rawQuery?.trim() || ''
+  const thumbnailSize = parseThumbnailSize(rawSize)
   if (query && isCollection) {
-    const queryResult = await findByQuery(ctx, config, service, query, routeName)
+    const queryResult = await findByQuery(ctx, config, service, query, routeName, thumbnailSize)
     if (queryResult) return queryResult
   }
 
@@ -59,19 +62,26 @@ async function applyDynamicForward(
     return { redirectTo: resource.value }
   }
 
+  if (thumbnailSize) {
+    const image = await service.getLocalImageBuffer(routeName, resource.filename || '')
+    if (image) return { image: thumbnailImage(image, thumbnailSize) }
+  }
+
   const localUrl = `${getLocalBaseUrl(ctx, config)}${config.backendPath}/api/collections/${encodeURIComponent(routeName)}/images/${encodeURIComponent(resource.filename || '')}`
   return { redirectTo: localUrl }
 }
 
-function redirect(res: Response, url: string) {
+function redirect(res: Response, url: string, noStore = false) {
   res.status = 302
+  if (noStore) res.headers.set('Cache-Control', 'no-store')
   res.headers.set('location', url)
   res.text('')
 }
 
-function sendImage(res: Response, image: { buffer: Buffer; mime: string }) {
+function sendImage(res: Response, image: { buffer: Buffer; mime: string }, noStore = false) {
   res.headers.set('Content-Type', image.mime)
   res.headers.set('X-Content-Type-Options', 'nosniff')
+  if (noStore) res.headers.set('Cache-Control', 'no-store')
   if (image.mime === 'image/svg+xml') res.headers.set('Content-Security-Policy', "sandbox; default-src 'none'; style-src 'unsafe-inline'")
   res.body = new Uint8Array(image.buffer)
 }
@@ -175,7 +185,8 @@ export function applyServer(ctx: Context, config: Settings, service: ChatLunaMem
       return
     }
 
-    sendImage(res, image)
+    const thumbnailSize = parseThumbnailSize(req.query.get('size'))
+    sendImage(res, thumbnailSize ? thumbnailImage(image, thumbnailSize) : image)
   })
 
   // 不带结尾斜杠才能同时匹配 /prefix 和 /prefix/，提示词里给模型的搜索地址是前者。
@@ -183,8 +194,10 @@ export function applyServer(ctx: Context, config: Settings, service: ChatLunaMem
     await service.ready
     const query = req.query.get('q')?.trim()
     if (query) {
-      const result = await findByQuery(ctx, config, service, query)
-      if (result?.redirectTo) redirect(res, result.redirectTo)
+      const thumbnailSize = parseThumbnailSize(req.query.get('size'))
+      const result = await findByQuery(ctx, config, service, query, undefined, thumbnailSize)
+      if (result && 'image' in result) sendImage(res, result.image, true)
+      else if (result && 'redirectTo' in result) redirect(res, result.redirectTo, true)
       else { res.status = 404; res.json({ error: 'Not Found' }) }
       return
     }
@@ -211,16 +224,17 @@ export function applyServer(ctx: Context, config: Settings, service: ChatLunaMem
       return
     }
 
-    const query = Object.fromEntries(req.query)
     const result = await applyDynamicForward(
       ctx,
       config,
       service,
       routeName,
-      query,
+      req.query.get('q'),
+      req.query.get('size'),
     )
 
-    if ('redirectTo' in result) redirect(res, result.redirectTo)
+    if ('image' in result) sendImage(res, result.image, true)
+    else if ('redirectTo' in result) redirect(res, result.redirectTo, true)
     else {
       res.status = result.status ?? 404
       res.json(result.body ?? { error: 'Not Found' })
@@ -245,6 +259,7 @@ export function applyServer(ctx: Context, config: Settings, service: ChatLunaMem
       return
     }
 
-    sendImage(res, image)
+    const thumbnailSize = parseThumbnailSize(req.query.get('size'))
+    sendImage(res, thumbnailSize ? thumbnailImage(image, thumbnailSize) : image)
   })
 }

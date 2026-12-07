@@ -189,6 +189,47 @@ describe('配置页收集名单草稿与保存', () => {
     expect(dashboard.configDraft.value!.autoCollectSessionList).not.toBe(dashboard.configData.value!.settings.autoCollectSessionList)
   })
 
+  it('缩略图 Bot 名单输入参与脏检查、错误拦截、保存合并与重置', async () => {
+    mocks.send.mockImplementation(async (event, patch) => {
+      if (event === 'chatluna-memes/getSettings') {
+        return {
+          settings: { ...DEFAULT_SETTINGS, thumbnailBotList: ['qq'] },
+          models: [], chatlunaAvailable: true, annotatorReady: false, serverSelfUrl: '',
+        }
+      }
+      if (event === 'chatluna-memes/updateSettings') {
+        return { ok: true, settings: { ...DEFAULT_SETTINGS, thumbnailBotList: ['qq'], ...patch } }
+      }
+      if (event === 'chatluna-memes/getState') {
+        return { backendPath: '/chatluna-memes', authEnabled: true, endpoints: [], collections: [], stagedImages: [], settings: {} }
+      }
+      throw new Error(`Unexpected RPC: ${event}`)
+    })
+
+    const dashboard = useDashboard()
+    await dashboard.loadConfig()
+    expect(dashboard.configDirty.value).toBe(false)
+
+    dashboard.thumbnailBotInput.value = 'qq:'
+    expect(dashboard.configDirty.value).toBe(true)
+    expect(dashboard.configErrors.value.thumbnailBotList).toContain('格式不正确')
+    expect(dashboard.configValid.value).toBe(false)
+
+    dashboard.thumbnailBotInput.value = 'OneBot： 123456, onebot:123456'
+    expect(dashboard.configValid.value).toBe(true)
+    await dashboard.saveConfig()
+    expect(mocks.send).toHaveBeenCalledWith('chatluna-memes/updateSettings', {
+      thumbnailBotList: ['qq', 'onebot:123456'],
+    })
+    expect(dashboard.thumbnailBotInput.value).toBe('')
+    expect(dashboard.configDirty.value).toBe(false)
+
+    dashboard.thumbnailBotInput.value = 'discord'
+    dashboard.resetConfigDraft()
+    expect(dashboard.thumbnailBotInput.value).toBe('')
+    expect(dashboard.configDraft.value!.thumbnailBotList).toEqual(['qq', 'onebot:123456'])
+  })
+
   it('体积下限不小于上限时校验报错，卸载时停止标注器轮询', async () => {
     mocks.send.mockImplementation(async (event, patch) => {
       if (event === 'chatluna-memes/getSettings') {

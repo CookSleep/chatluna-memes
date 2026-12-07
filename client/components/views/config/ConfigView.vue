@@ -88,7 +88,7 @@
             <div class="cm-setting is-block">
               <div class="cm-setting-text">
                 <label for="cm-cfg-inject-prompt">提示词模板</label>
-                <p>渲染后成为 <code>{chatluna_memes}</code> 的内容，点占位符可以插入到光标处。渲染结果可以在<button type="button" class="cm-inline-link" @click="openPreview('cm-preview-prompt')">「预览」</button>中查看。</p>
+                <p>渲染后成为 <code>{chatluna_memes}</code> 的内容，点占位符可以插入到光标处。渲染结果可以在<button type="button" class="cm-inline-link" @click="openPreview('cm-preview-prompt')">「预览」</button>中查看。<br /><code>{base_url}</code> 和 <code>{backend_path}</code> 仅由插件内部渲染替换，在 ChatLuna 预设中直接填 <code>{chatluna_memes}</code> 或 <code>{chatluna_memes_list}</code> 即可，不要把模板原文复制到预设里。</p>
               </div>
               <div class="cm-setting-control">
                 <div class="cm-prompt-tools">
@@ -113,6 +113,8 @@
             </div>
           </div>
         </section>
+
+        <ThumbnailSettingsSection />
 
         <CollectSettingsSection />
 
@@ -297,6 +299,7 @@ import SelectField, { type SelectFieldOption } from '../../shared/SelectField.vu
 import SwitchToggle from '../../shared/SwitchToggle.vue'
 import CollectSettingsSection from './CollectSettingsSection.vue'
 import SettingNumber from './SettingNumber.vue'
+import ThumbnailSettingsSection from './ThumbnailSettingsSection.vue'
 import { useDashboardContext } from '../../../composables/dashboardContext'
 import { scrollAndFlash } from '../../../utils/highlight'
 import { DEFAULT_SETTINGS, MAX_RETRY_DELAY, NUMBER_RULES, type NumericSettingKey, type Settings } from '../../../../src/settings'
@@ -304,6 +307,7 @@ import { DEFAULT_SETTINGS, MAX_RETRY_DELAY, NUMBER_RULES, type NumericSettingKey
 const sections = [
   { id: 'cm-config-access', label: '访问地址', icon: 'globe', keys: ['selfUrl', 'backendPath'] },
   { id: 'cm-config-chatluna', label: 'ChatLuna 注入', icon: 'message', keys: ['injectVariables', 'injectVariablesPrompt'] },
+  { id: 'cm-config-thumbnail', label: '发送缩略图', icon: 'image', keys: ['thumbnailEnabled', 'thumbnailMaxSize', 'thumbnailFilterMode', 'thumbnailBotList'] },
   { id: 'cm-config-collect', label: '自动收集', icon: 'inbox', keys: ['autoCollect', 'autoCollectScope', 'autoCollectFilterMode', 'autoCollectSessionList', 'emojiFrequencyWindowMinutes', 'emojiFrequencyThreshold', 'minEmojiSize', 'maxEmojiSize', 'groupAutoCollectLimit'] },
   { id: 'cm-config-staging', label: '待审区', icon: 'layers', keys: ['similarityThreshold', 'stagingRetentionDays'] },
   { id: 'cm-config-ai', label: 'AI 标注', icon: 'sparkles', keys: ['model', 'autoAnnotate', 'aiDailyLimit', 'annotatePrompt', 'aiConcurrency', 'aiMaxAttempts', 'aiRetryDelay', 'aiRequestTimeout'] },
@@ -329,7 +333,7 @@ const annotateTokens = [
 
 export default defineComponent({
   name: 'ConfigView',
-  components: { Icon, LoadingSpinner, SelectField, SwitchToggle, CollectSettingsSection, SettingNumber },
+  components: { Icon, LoadingSpinner, SelectField, SwitchToggle, CollectSettingsSection, SettingNumber, ThumbnailSettingsSection },
   setup() {
     const {
       configData,
